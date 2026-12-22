@@ -17,7 +17,7 @@ struct AnnotationCanvasView: UIViewRepresentable {
         let canvas = PKCanvasView()
         canvas.backgroundColor = .clear
         canvas.isOpaque = false
-        canvas.drawingPolicy = .pencilOnly
+        canvas.drawingPolicy = model.allowFingerAnnotation ? .anyInput : .pencilOnly
         canvas.isScrollEnabled = false
         canvas.minimumZoomScale = 1
         canvas.maximumZoomScale = 1
@@ -39,6 +39,8 @@ struct AnnotationCanvasView: UIViewRepresentable {
         pan.maximumNumberOfTouches = 2
         pan.delegate = context.coordinator
         pan.cancelsTouchesInView = false
+        pan.isEnabled = !model.allowFingerAnnotation
+        context.coordinator.panGesture = pan
         canvas.addGestureRecognizer(pan)
 
         // 手指捏合缩放
@@ -63,6 +65,14 @@ struct AnnotationCanvasView: UIViewRepresentable {
 
     func updateUIView(_ uiView: PKCanvasView, context: Context) {
         context.coordinator.model = model
+        // 手势开关随「批注模式允许手指绘制」设置实时切换：
+        // 允许手指绘制时（默认）由 PencilKit 接管单指落笔，禁用单指平移（双指捏合缩放仍可用）；
+        // 仅 Pencil 可写时，手指单指拖动平移画布。
+        let policy: PKCanvasViewDrawingPolicy = model.allowFingerAnnotation ? .anyInput : .pencilOnly
+        if uiView.drawingPolicy != policy {
+            uiView.drawingPolicy = policy
+        }
+        context.coordinator.panGesture?.isEnabled = !model.allowFingerAnnotation
         // 批注模式期间以 PKCanvasView 为唯一数据源：笔迹变化经 delegate 写回 design.annotationData，
         // 这里不再回写 drawing，避免正在书写时打断笔迹。
         _ = context.coordinator.attachPickerIfNeeded(to: uiView)
@@ -81,6 +91,7 @@ struct AnnotationCanvasView: UIViewRepresentable {
         var model: EditorViewModel
         weak var canvas: PKCanvasView?
         var picker: PKToolPicker?
+        var panGesture: UIPanGestureRecognizer?
         private var lastPanLocation: CGPoint?
 
         init(model: EditorViewModel) {

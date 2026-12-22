@@ -36,6 +36,15 @@ final class EditorViewModel: ObservableObject {
     @Published var hoverWorld: Vec2?
     @Published var cursorWorld: Vec2?
 
+    /// 批注模式是否允许手指绘制（关闭时仅 Apple Pencil 可写，手指只负责平移/缩放）。
+    @Published var allowFingerAnnotation: Bool {
+        didSet { UserDefaults.standard.set(allowFingerAnnotation, forKey: EditorViewModel.fingerAnnotationKey) }
+    }
+    /// Apple Pencil Pro 轻捏呼出的快捷面板。
+    @Published var showQuickPalette = false
+
+    static let fingerAnnotationKey = "editor.allowFingerAnnotation"
+
     // MARK: Feedback
 
     @Published var toast: Toast?
@@ -59,6 +68,8 @@ final class EditorViewModel: ObservableObject {
         self.design = design
         self.url = url
         self.routeWidth = design.rules.trackWidth
+        // 默认开启：手指也能使用完整功能（含批注）；关闭则仅 Apple Pencil 可书写。
+        self.allowFingerAnnotation = (UserDefaults.standard.object(forKey: EditorViewModel.fingerAnnotationKey) as? Bool) ?? true
         self.viewport = Viewport(center: design.board.box.center, pointsPerMM: 12)
     }
 
@@ -421,10 +432,63 @@ final class EditorViewModel: ObservableObject {
     // MARK: Editing actions
 
     private func pushUndo() {
-        undoStack.append(design)
+        pushUndoSnapshot(design)
+    }
+
+    private func pushUndoSnapshot(_ snapshot: Design) {
+        undoStack.append(snapshot)
         if undoStack.count > maxUndoDepth { undoStack.removeFirst() }
         redoStack.removeAll()
         updateUndoFlags()
+    }
+
+    /// 程序化编辑入口（供 AI 工具接口等使用）：整体替换设计，自动记录一步撤销并触发自动保存。
+    /// - Returns: 设计确实发生变化时返回 true。
+    @discardableResult
+    func applyDesignChange(_ label: String, toast: Bool = true, _ mutate: (inout Design) -> Void) -> Bool {
+        let before = design
+        var after = design
+        mutate(&after)
+        guard after != before else { return false }
+        pushUndoSnapshot(before)
+        design = after
+        validateSelection()
+        markDirty()
+        if toast { showToast(label) }
+        return true
+    }
+
+    /// 恢复一份恢复出来的设计（如从备份还原）：当前状态进入撤销栈。
+    func restoreDesign(_ restored: Design, label: String = "已从备份还原") {
+        pushUndoSnapshot(design)
+        design = restored
+        validateSelection()
+        markDirty()
+        showToast(label)
+    }
+
+    /// 把视口聚焦到板内某点，可选修改缩放比例（pt/mm）。
+    func focusViewport(at center: Vec2, pointsPerMM: Double? = nil) {
+        var vp = viewport
+        vp.center = center
+        if let s = pointsPerMM {
+            vp.pointsPerMM = Viewport.clampScale(s)
+        }
+        viewport = vp
+    }
+
+    /// 设置页修改了 UserDefaults 后，把「手指批注」开关同步到当前编辑器会话。
+    func syncFingerAnnotationSetting() {
+        let stored = (UserDefaults.standard.object(forKey: EditorViewModel.fingerAnnotationKey) as? Bool) ?? true
+        if stored != allowFingerAnnotation { allowFingerAnnotation = stored }
+    }
+
+    /// Apple Pencil Pro 轻捏：呼出 / 收起快捷面板。
+    func handlePencilSqueeze() {
+        showQuickPalette.toggle()
+        if showQuickPalette {
+            showToast("Apple Pencil 轻捏：已打开快捷面板")
+        }
     }
 
     private func updateUndoFlags() {

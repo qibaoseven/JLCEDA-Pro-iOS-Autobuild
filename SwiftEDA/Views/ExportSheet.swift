@@ -42,6 +42,26 @@ struct ExportSheet: View {
                     }
 
                     exportRow(
+                        icon: "tablecells.fill",
+                        tint: Color(hex: 0xF59E0B),
+                        title: "BOM 物料清单（CSV）",
+                        subtitle: "位号 / 值 / 封装 / 数量，按位号自然排序（R1, R2, R10…），可直接给采购或贴片厂",
+                        buttonTitle: "生成"
+                    ) {
+                        exportBOM()
+                    }
+
+                    exportRow(
+                        icon: "scope",
+                        tint: Color(hex: 0x34D399),
+                        title: "坐标文件 CPL（CSV）",
+                        subtitle: "Designator, Val, Package, Mid X, Mid Y, Layer, Rotation —— SMT 贴片坐标（mm）",
+                        buttonTitle: "生成"
+                    ) {
+                        exportPlacement()
+                    }
+
+                    exportRow(
                         icon: "photo.fill",
                         tint: Color(hex: 0x60A5FA),
                         title: "PNG 快照",
@@ -231,6 +251,30 @@ struct ExportSheet: View {
                 title: "Gerber 制造文件已生成",
                 detail: "4 个文件已写入临时目录，点下方按钮通过系统分享保存到“文件”或发送给板厂。",
                 files: files
+            )
+        } catch {
+            exported = ExportBundle(title: "导出失败", detail: error.localizedDescription, files: [])
+        }
+    }
+
+    private func exportBOM() {
+        writeCSV(BOMExporter.csv(design), suffix: "-BOM.csv", title: "BOM 物料清单已生成")
+    }
+
+    private func exportPlacement() {
+        writeCSV(PlacementExporter.csv(design), suffix: "-CPL.csv", title: "坐标文件 CPL 已生成")
+    }
+
+    private func writeCSV(_ csv: String, suffix: String, title: String) {
+        let dir = exportDirectory()
+        let target = dir.appendingPathComponent("\(baseName)\(suffix)")
+        do {
+            try csv.write(to: target, atomically: true, encoding: .utf8)
+            let lineCount = csv.split(separator: "\n").count
+            exported = ExportBundle(
+                title: title,
+                detail: "已生成 \(lineCount) 行 CSV（UTF-8），点下方按钮分享或保存。",
+                files: [ExportFile(url: target, name: target.lastPathComponent)]
             )
         } catch {
             exported = ExportBundle(title: "导出失败", detail: error.localizedDescription, files: [])

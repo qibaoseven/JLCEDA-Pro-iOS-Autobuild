@@ -572,4 +572,48 @@ final class SwiftEDACoreTests: XCTestCase {
             _ = DRCEngine.check(d)
         }
     }
+
+    func testBOMExport() {
+        let d = SampleDesigns.blinky555()
+        let csv = BOMExporter.csv(d)
+        let lines = csv.split(separator: "\n").map(String.init)
+        XCTAssertEqual(lines.first, "Comment,Designator,Footprint,Quantity")
+        // 表头 + 至少 5 组（8 个器件中 C/R 可能同值同封装）
+        XCTAssertGreaterThanOrEqual(lines.count, 6)
+        // 每个器件只出现一次，且分组数量之和 == 器件总数
+        var total = 0
+        for line in lines.dropFirst() {
+            let cols = line.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
+            XCTAssertEqual(cols.count, 4)
+            let qty = Int(cols[3]) ?? 0
+            XCTAssertGreaterThan(qty, 0)
+            XCTAssertEqual(cols[1].split(separator: " ").count, qty)
+            total += qty
+        }
+        XCTAssertEqual(total, d.components.count)
+        // 自然排序：R2 在 R10 前面
+        XCTAssertTrue(BOMExporter.naturalReferenceCompare("R2", "R10"))
+        XCTAssertFalse(BOMExporter.naturalReferenceCompare("R10", "R2"))
+        XCTAssertTrue(BOMExporter.naturalReferenceCompare("C1", "R1"))
+    }
+
+    func testPlacementExport() {
+        let d = SampleDesigns.blinky555()
+        let csv = PlacementExporter.csv(d)
+        let lines = csv.split(separator: "\n").map(String.init)
+        XCTAssertEqual(lines.first, "Designator,Val,Package,Mid X,Mid Y,Layer,Rotation")
+        XCTAssertEqual(lines.count - 1, d.components.count)
+        // J1 是 2P 电源座，位置应等于其模型坐标换算（y 翻转）
+        if let j1 = d.components.first(where: { $0.reference == "J1" }) {
+            let row = lines.dropFirst().first { $0.hasPrefix("J1,") }
+            XCTAssertNotNil(row)
+            let cols = (row ?? "").split(separator: ",", omittingEmptySubsequences: false).map(String.init)
+            XCTAssertEqual(cols.count, 7)
+            XCTAssertEqual(Double(cols[3]) ?? -1, j1.position.x, accuracy: 0.002)
+            XCTAssertEqual(Double(cols[4]) ?? -1, d.board.height - j1.position.y, accuracy: 0.002)
+            XCTAssertEqual(cols[5], "Top")
+        } else {
+            XCTFail("示例工程缺少 J1")
+        }
+    }
 }

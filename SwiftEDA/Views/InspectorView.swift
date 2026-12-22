@@ -155,10 +155,22 @@ struct InspectorView: View {
         card {
             cardTitle(icon: "pencil.tip", title: "Apple Pencil 批注")
             bullet("用 Pencil 书写，系统工具面板可选钢笔 / 荧光笔 / 橡皮 / 颜色")
-            bullet("压感、倾斜与防误触由 PencilKit 原生提供，仅 Pencil 能落笔")
-            bullet("手指：单指或双指拖动平移画布，双指捏合缩放")
-            bullet("再次双击笔杆，或点底部「选择」退出批注")
+            bullet("压感、倾斜与防误触由 PencilKit 原生提供")
+            bullet("Pencil Pro 轻捏：呼出 / 收起快捷面板；双击笔杆：切回上一个工具")
             bullet("笔迹以 PKDrawing 数据写回工程，随 .swifteda 文件保存")
+
+            Toggle(isOn: $model.allowFingerAnnotation) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("允许手指绘制")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(Color.edTextPrimary)
+                    Text(model.allowFingerAnnotation ? "手指单指书写，双指捏合缩放" : "仅 Pencil 落笔；手指单指平移、双指缩放")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(Color.edTextTertiary)
+                }
+            }
+            .tint(Color.edAccent)
+
             hint("批注图层始终显示在铜箔之上，不参与 DRC 与制造导出。")
         }
     }

@@ -12,6 +12,14 @@
 > git show origin/builds/ios:SwiftEDA-unsigned.ipa > SwiftEDA-unsigned.ipa
 > ```
 
+## 0.2.0 更新（AI 助手 + 输入增强 + 制造导出）
+
+- **AI 助手**（顶栏 ✨）：设置 → AI 服务 里填 **OpenAI 兼容**（Chat Completions：Base URL / 模型 / API Key，可接 OneAPI、OpenRouter、DeepSeek 等）或 **Anthropic Claude**（Messages API）。AI 通过 `PCBToolAPI` 的 **27 个工具**直接操作当前工程——查看设计、放置/移动/旋转/删除器件、走线、打过孔、改规则、图层、选中、DRC、飞线、测距、视口、撤销重做、保存、备份恢复、导出 Gerber/BOM/CPL——**用户能手动做的，AI 都能做**，且全部走同一套撤销栈/自动保存。
+- **AI 前自动备份**：设置 → AI 安全与备份，**默认开启**；每次给 AI 发消息前先把 PCB 快照存到 `Documents/Backups/`，**默认保留 7 天**（1–60 可调），超期自动清理；可手动清理/删除全部，AI 也能 `backup_now / list_backups / restore_backup`。
+- **输入全开**：鼠标（左键全工具、悬停坐标、**右键菜单**、**滚轮竖直缩放/横向平移**）、触控板（双指滚动、捏合）、**硬件键盘快捷键**（⌘Z/⇧⌘Z/⌘R/Delete/Esc/⌘=/⌘-/⇧⌘F/⌘G/⌘L/⌘B）、**手指完整功能**（含批注，默认开启可关）、**Apple Pencil**（压感批注、悬停预览、双击切换批注、**Pencil Pro 轻捏呼出快捷面板**）。
+- **导出**：新增 **BOM CSV**（位号自然排序）与 **贴片坐标 CPL CSV**。
+- **功能矩阵**：见 [`docs/JLCEDA-PRO-PARITY.md`](docs/JLCEDA-PRO-PARITY.md)（逐项标注 ✅ / 🚧 / ❌，诚实对标 JLCEDA 专业版）。
+
 # SwiftEDA MVP
 
 纯 Swift 编写的 iPad / iPhone 原生 PCB 查看与草图编辑器（SwiftUI + CoreGraphics + PencilKit），

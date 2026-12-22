@@ -8,6 +8,7 @@ struct TopBarView: View {
     let onShowDRC: () -> Void
     let onShowExport: () -> Void
     let onShowHelp: () -> Void
+    let onShowAI: () -> Void
 
     var body: some View {
         HStack(spacing: 8) {
@@ -81,6 +82,7 @@ struct TopBarView: View {
 
             Rectangle().fill(Color.white.opacity(0.1)).frame(width: 1, height: 20).padding(.horizontal, 4)
 
+            IconButton(systemName: "sparkles", title: "AI") { onShowAI() }
             IconButton(systemName: "questionmark.circle") { onShowHelp() }
             IconButton(systemName: "square.and.arrow.up") { onShowExport() }
         }

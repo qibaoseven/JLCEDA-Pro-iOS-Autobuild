@@ -12,6 +12,7 @@ struct EditorScreen: View {
     @State private var showDRCSheet = false
     @State private var showExportSheet = false
     @State private var showHelp = false
+    @State private var showAIChat = false
 
     init(design: Design, url: URL) {
         _model = StateObject(wrappedValue: EditorViewModel(design: design, url: url))
@@ -39,7 +40,11 @@ struct EditorScreen: View {
                     onClose: close,
                     onShowDRC: { showDRCSheet = true },
                     onShowExport: { showExportSheet = true },
-                    onShowHelp: { showHelp = true }
+                    onShowHelp: { showHelp = true },
+                    onShowAI: {
+                        model.showQuickPalette = false
+                        showAIChat = true
+                    }
                 )
                 Spacer()
             }
@@ -100,6 +105,20 @@ struct EditorScreen: View {
                 .allowsHitTesting(false)
             }
 
+            // 7.5 Apple Pencil Pro 轻捏呼出的快捷面板
+            if model.showQuickPalette {
+                VStack {
+                    Spacer()
+                    HStack {
+                        Spacer()
+                        quickPalette
+                    }
+                }
+                .padding(.trailing, 14)
+                .padding(.bottom, 126)
+                .transition(.scale(scale: 0.92, anchor: .bottomTrailing).combined(with: .opacity))
+            }
+
             // 8. 帮助浮层
             if showHelp {
                 helpOverlay
@@ -107,6 +126,10 @@ struct EditorScreen: View {
         }
         .animation(.easeInOut(duration: 0.2), value: model.toast)
         .animation(.easeInOut(duration: 0.18), value: model.tool)
+        .animation(.easeOut(duration: 0.18), value: model.showQuickPalette)
+        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
+            model.syncFingerAnnotationSetting()
+        }
         .statusBarHidden(true)
         .persistentSystemOverlays(.hidden)
         .onChange(of: scenePhase) { _, newPhase in
@@ -123,6 +146,93 @@ struct EditorScreen: View {
         .sheet(isPresented: $showExportSheet) {
             ExportSheet(design: model.design, url: model.url)
         }
+        .sheet(isPresented: $showAIChat) {
+            AIChatView(model: model)
+        }
+    }
+
+    // MARK: Pencil 快捷面板
+
+    private var quickPalette: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Image(systemName: "pencil.tip.crop.circle")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Color.edAccent)
+                Text("Pencil 快捷面板")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(Color.edTextPrimary)
+                Spacer(minLength: 16)
+                Button {
+                    model.showQuickPalette = false
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(Color.edTextSecondary)
+                        .frame(width: 26, height: 26)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+
+            HStack(spacing: 5) {
+                ForEach(EditorTool.allCases) { tool in
+                    Button {
+                        model.setTool(tool)
+                        model.showQuickPalette = false
+                    } label: {
+                        VStack(spacing: 3) {
+                            Image(systemName: tool.icon)
+                                .font(.system(size: 15, weight: .semibold))
+                            Text(tool.title)
+                                .font(.system(size: 9.5, weight: .medium))
+                        }
+                        .foregroundStyle(model.tool == tool ? Color.edAccentDark : Color.edTextPrimary)
+                        .frame(width: 48, height: 44)
+                        .background(
+                            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                .fill(model.tool == tool ? Color.edAccent : Color.white.opacity(0.07))
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1)
+
+            HStack(spacing: 5) {
+                quickChip("arrow.uturn.backward", "撤销", enabled: model.canUndo) { model.undo() }
+                quickChip("arrow.uturn.forward", "重做", enabled: model.canRedo) { model.redo() }
+                quickChip("square.2.layers.3d", model.activeLayer == .topCopper ? "顶层" : "底层", enabled: true) {
+                    model.activeLayer = model.activeLayer == .topCopper ? .bottomCopper : .topCopper
+                }
+                quickChip("sparkles", "AI 助手", enabled: true) {
+                    model.showQuickPalette = false
+                    showAIChat = true
+                }
+            }
+        }
+        .padding(12)
+        .frame(width: 336)
+        .glassPanel(cornerRadius: 20)
+    }
+
+    private func quickChip(_ icon: String, _ title: String, enabled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: icon)
+                    .font(.system(size: 12, weight: .semibold))
+                Text(title)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(enabled ? Color.edTextPrimary : Color.edTextTertiary)
+            .frame(maxWidth: .infinity)
+            .frame(height: 34)
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.07)))
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
     }
 
     // MARK: Subviews
@@ -159,17 +269,31 @@ struct EditorScreen: View {
                     RoundIconButton(systemName: "xmark") { showHelp = false }
                 }
 
-                helpSection(title: "手指", items: [
+                helpSection(title: "手指（完整功能）", items: [
+                    "所有工具都能单指操作：点按 / 拖动 / 走线 / 放过孔放器件 / 测量 / 批注（可在设置或检查器里关闭手指批注）",
                     "双指拖动：平移画布；双指捏合：以两指中点为中心缩放",
-                    "单指在空白处拖动：同样可以平移画布",
+                    "单指在空白处拖动（选择工具）：同样可以平移画布",
                     "点按：按当前工具执行（选中 / 放过孔 / 放器件）"
+                ])
+
+                helpSection(title: "鼠标 & 触控板", items: [
+                    "左键：等同单指，任何工具都能用；拖动器件时半格栅格吸附",
+                    "指针悬停：显示落点十字与毫米坐标",
+                    "右键：上下文菜单（选中 / 旋转 90° / 删除 / 在此处放过孔 / 布线层 / 视图 / 撤销重做）",
+                    "滚轮或触控板双指上下滑：以画布中心缩放；横向滑动：平移；触控板捏合：缩放"
+                ])
+
+                helpSection(title: "硬件键盘", items: [
+                    "⌘Z 撤销 · ⇧⌘Z 重做 · ⌘R 旋转 90° · Delete 删除所选 · Esc 取消/取消选择",
+                    "⌘= 放大 · ⌘- 缩小 · ⇧⌘F 适应画布 · ⌘G 栅格 · ⌘L 飞线 · ⌘B 切换顶层/底层"
                 ])
 
                 helpSection(title: "Apple Pencil", items: [
                     "悬停（M2 / Pencil Pro，iPadOS 16+）：显示落点十字与毫米坐标",
                     "双击笔杆：在「批注」与上一个工具之间快速切换",
-                    "「批注」工具下由系统工具面板提供钢笔 / 荧光笔 / 橡皮 / 颜色，支持压感与倾斜",
-                    "批注只识别 Pencil，手掌与手指不会误画，可同时双指缩放"
+                    "轻捏（Pencil Pro，iPadOS 17.5+）：呼出 / 收起「Pencil 快捷面板」——工具、撤销重做、布线层、AI 助手一触即达",
+                    "「批注」工具下由系统工具面板提供钢笔 / 荧光笔 / 铅笔 / 橡皮 / 颜色，支持压感与倾斜",
+                    "批注默认可手指书写（完整功能）；关闭「允许手指绘制」后仅 Pencil 能落笔，手指可单指平移、双指缩放"
                 ])
 
                 helpSection(title: "工具", items: [
@@ -178,6 +302,12 @@ struct EditorScreen: View {
                     "过孔：点按放置，贯通顶层与底层；落在已有网络上会自动继承",
                     "测量：拖动测量两点距离，自动吸附焊盘 / 过孔 / 栅格",
                     "撤销 / 重做：顶栏左侧按钮，最多保留 60 步"
+                ])
+
+                helpSection(title: "AI 助手（顶栏 ✨）", items: [
+                    "在「设置 → AI 服务」选择 OpenAI（兼容网关）或 Anthropic，填 Base URL / 模型 / API Key",
+                    "AI 使用与手动操作相同的 PCB 工具接口：放置/移动/旋转/删除器件、走线、过孔、DRC、导出、撤销重做…",
+                    "每次发送消息前自动备份 PCB（设置 → AI 安全与备份，默认开，保留 7 天），改坏了可一键还原"
                 ])
             }
             .padding(22)

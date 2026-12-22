@@ -26,13 +26,17 @@ struct BoardCanvasView: UIViewRepresentable {
 /// - 单指（或笔）按当前工具执行操作，单指在空白处拖动可平移画布
 /// - 双指拖动平移、双指捏合缩放
 /// - Apple Pencil 悬停显示落点预览，双击在「批注」与上一个工具之间切换
-final class BoardCanvasUIView: UIView, UIGestureRecognizerDelegate, UIPencilInteractionDelegate {
+final class BoardCanvasUIView: UIView, UIGestureRecognizerDelegate, UIPencilInteractionDelegate, UIContextMenuInteractionDelegate {
 
     weak var model: EditorViewModel?
 
     private var pinchGesture: UIPinchGestureRecognizer!
     private var twoFingerPan: UIPanGestureRecognizer!
     private var hoverGesture: UIHoverGestureRecognizer!
+    /// 鼠标滚轮 / 触控板双指滚动（allowedScrollTypesMask = .all，maximumNumberOfTouches = 0 只接收滚动事件，不拦截触摸）。
+    private var scrollGesture: UIPanGestureRecognizer!
+    /// 鼠标右键 / 长按弹出的上下文菜单。
+    private var contextMenuInteraction: UIContextMenuInteraction!
 
     private enum Interaction {
         case none
@@ -81,6 +85,62 @@ final class BoardCanvasUIView: UIView, UIGestureRecognizerDelegate, UIPencilInte
         let pencil = UIPencilInteraction()
         pencil.delegate = self
         addInteraction(pencil)
+
+        // 鼠标滚轮 / 触控板滚动：竖直缩放、水平平移
+        scrollGesture = UIPanGestureRecognizer(target: self, action: #selector(handleScroll(_:)))
+        scrollGesture.allowedScrollTypesMask = .all
+        scrollGesture.maximumNumberOfTouches = 0
+        scrollGesture.delegate = self
+        scrollGesture.cancelsTouchesInView = false
+        addGestureRecognizer(scrollGesture)
+
+        // 鼠标右键 / 长按：上下文菜单
+        contextMenuInteraction = UIContextMenuInteraction(delegate: self)
+        addInteraction(contextMenuInteraction)
+    }
+
+    // MARK: Keyboard & first responder
+
+    override var canBecomeFirstResponder: Bool { true }
+
+    override var keyCommands: [UIKeyCommand]? {
+        let list: [UIKeyCommand] = [
+            UIKeyCommand(title: "撤销", action: #selector(keyUndo), input: "z", modifierFlags: .command),
+            UIKeyCommand(title: "重做", action: #selector(keyRedo), input: "z", modifierFlags: [.command, .shift]),
+            UIKeyCommand(title: "旋转 90°", action: #selector(keyRotate), input: "r", modifierFlags: .command),
+            UIKeyCommand(title: "删除所选", action: #selector(keyDelete), input: UIKeyCommand.inputDelete),
+            UIKeyCommand(title: "取消", action: #selector(keyEscape), input: UIKeyCommand.inputEscape),
+            UIKeyCommand(title: "放大", action: #selector(keyZoomIn), input: "=", modifierFlags: .command),
+            UIKeyCommand(title: "缩小", action: #selector(keyZoomOut), input: "-", modifierFlags: .command),
+            UIKeyCommand(title: "适应画布", action: #selector(keyFit), input: "f", modifierFlags: [.command, .shift]),
+            UIKeyCommand(title: "显示/隐藏栅格", action: #selector(keyGrid), input: "g", modifierFlags: .command),
+            UIKeyCommand(title: "显示/隐藏飞线", action: #selector(keyRatsnest), input: "l", modifierFlags: .command),
+            UIKeyCommand(title: "切换顶层/底层", action: #selector(keyFlipLayer), input: "b", modifierFlags: .command)
+        ]
+        return list
+    }
+
+    @objc private func keyUndo() { model?.undo() }
+    @objc private func keyRedo() { model?.redo() }
+    @objc private func keyRotate() { model?.rotateSelection() }
+    @objc private func keyDelete() { model?.deleteSelection() }
+    @objc private func keyZoomIn() { model?.zoomIn() }
+    @objc private func keyZoomOut() { model?.zoomOut() }
+    @objc private func keyFit() { model?.fitBoard() }
+    @objc private func keyGrid() { model?.showGrid.toggle() }
+    @objc private func keyRatsnest() { model?.showRatsnest.toggle() }
+    @objc private func keyFlipLayer() {
+        guard let model else { return }
+        model.activeLayer = model.activeLayer == .topCopper ? .bottomCopper : .topCopper
+        model.showToast("当前布线层：\(model.activeLayer.displayName)")
+    }
+    @objc private func keyEscape() {
+        guard let model else { return }
+        model.cancelRoute()
+        model.cancelMeasure()
+        model.clearSelection()
+        model.showQuickPalette = false
+        interaction = .none
     }
 
     // MARK: Layout & drawing
@@ -135,6 +195,8 @@ final class BoardCanvasUIView: UIView, UIGestureRecognizerDelegate, UIPencilInte
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard let model, let touch = touches.first else { return }
+        // 成为第一响应者以接收硬件键盘快捷键（⌘Z / ⇧⌘Z / ⌘R / Delete / Esc …）
+        if !isFirstResponder { becomeFirstResponder() }
         let activeCount = (event?.allTouches ?? touches).filter { $0.phase != .ended && $0.phase != .cancelled }.count
         if activeCount > 1 {
             // 第二根手指落下：放弃单指操作，交给双指手势
@@ -312,7 +374,27 @@ final class BoardCanvasUIView: UIView, UIGestureRecognizerDelegate, UIPencilInte
         }
     }
 
-    /// Apple Pencil 悬停（iPadOS 16+）：在落笔前预览落点与坐标。
+    /// 鼠标滚轮 / 触控板滚动：竖直滚动 = 以画布中心缩放；横向滚动 = 水平平移。
+    @objc private func handleScroll(_ gesture: UIPanGestureRecognizer) {
+        guard let model else { return }
+        guard gesture.state == .began || gesture.state == .changed else { return }
+        let t = gesture.translation(in: self)
+        gesture.setTranslation(.zero, in: self)
+        guard abs(t.x) > 0.01 || abs(t.y) > 0.01 else { return }
+        if abs(t.y) >= abs(t.x) {
+            // 向上滚 → 放大，向下滚 → 缩小（每 220pt 约 2.2 倍，单次事件夹在 0.6~1.8 倍之间）
+            let raw = exp(Double(-t.y) / 220.0)
+            let factor = Swift.min(Swift.max(raw, 0.6), 1.8)
+            let center = Vec2(Double(bounds.width) / 2, Double(bounds.height) / 2)
+            model.zoomBy(factor: factor, aroundScreen: center)
+        } else {
+            model.panByScreen(dx: Double(t.x), dy: 0)
+        }
+        model.updateHover(world: nil)
+        setNeedsDisplay()
+    }
+
+    /// 鼠标悬停（UIHoverGestureRecognizer 同时服务于 Apple Pencil 悬停与鼠标指针悬停）：显示落点与坐标。
     @objc private func handleHover(_ gesture: UIHoverGestureRecognizer) {
         guard let model else { return }
         switch gesture.state {
@@ -340,5 +422,103 @@ final class BoardCanvasUIView: UIView, UIGestureRecognizerDelegate, UIPencilInte
     func pencilInteraction(_ interaction: UIPencilInteraction, didReceiveTap tap: UIPencilInteraction.Tap) {
         guard UIPencilInteraction.preferredTapAction != .ignore else { return }
         model?.handlePencilDoubleTap()
+    }
+
+    /// Apple Pencil Pro 轻捏（iPadOS 17.5+）：呼出 / 收起快捷面板（轻捏动作被用户设为「忽略」时尊重系统设置）。
+    @available(iOS 17.5, *)
+    func pencilInteraction(_ interaction: UIPencilInteraction, didReceiveSqueeze squeeze: UIPencilInteraction.Squeeze) {
+        guard UIPencilInteraction.preferredSqueezeAction != .ignore else { return }
+        guard squeeze.phase == .ended else { return }
+        model?.handlePencilSqueeze()
+    }
+
+    // MARK: UIContextMenuInteractionDelegate（鼠标右键 / 长按）
+
+    func contextMenuInteraction(_ interaction: UIContextMenuInteraction, configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
+        guard let model else { return nil }
+        let world = worldPoint(location)
+        let hit = model.hit(at: world)
+        let title = String(format: "板坐标 (%.2f, %.2f) mm", world.x, world.y)
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self, weak model] _ in
+            guard let self, let model else { return UIMenu(title: title, children: []) }
+            return UIMenu(title: title, children: self.contextMenuElements(model: model, hit: hit, world: world, location: location))
+        }
+    }
+
+    private func contextMenuElements(model: EditorViewModel, hit: DesignHit?, world: Vec2, location: CGPoint) -> [UIMenuElement] {
+        var items: [UIMenuElement] = []
+
+        if let hit {
+            let hitTitle: String
+            switch hit {
+            case .component: hitTitle = "选中器件"
+            case .pad: hitTitle = "选中焊盘"
+            case .track: hitTitle = "选中走线"
+            case .via: hitTitle = "选中过孔"
+            }
+            items.append(UIAction(title: hitTitle, image: UIImage(systemName: "cursorarrow.click")) { _ in
+                Task { @MainActor in model.tapSelect(hit) }
+            })
+            items.append(UIAction(title: "旋转 90°", image: UIImage(systemName: "rotate.right")) { _ in
+                Task { @MainActor in
+                    model.tapSelect(hit)
+                    model.rotateSelection()
+                }
+            })
+            items.append(UIAction(title: "删除", image: UIImage(systemName: "trash"), attributes: .destructive) { _ in
+                Task { @MainActor in
+                    model.tapSelect(hit)
+                    model.deleteSelection()
+                }
+            })
+        } else {
+            items.append(UIAction(title: "在此处放置过孔", image: UIImage(systemName: "circle.circle")) { _ in
+                Task { @MainActor in model.placeVia(at: world) }
+            })
+        }
+
+        items.append(UIAction(title: "放大到此处", image: UIImage(systemName: "plus.magnifyingglass")) { _ in
+            Task { @MainActor in
+                model.zoomBy(factor: 1.6, aroundScreen: Vec2(Double(location.x), Double(location.y)))
+            }
+        })
+
+        let layerMenu = UIMenu(title: "布线层", image: UIImage(systemName: "square.2.layers.3d"), children: [
+            UIAction(title: "顶层 F.Cu", state: model.activeLayer == .topCopper ? .on : .off) { _ in
+                Task { @MainActor in model.activeLayer = .topCopper }
+            },
+            UIAction(title: "底层 B.Cu", state: model.activeLayer == .bottomCopper ? .on : .off) { _ in
+                Task { @MainActor in model.activeLayer = .bottomCopper }
+            }
+        ])
+
+        let viewMenu = UIMenu(title: "视图", image: UIImage(systemName: "eye"), children: [
+            UIAction(title: "栅格", state: model.showGrid ? .on : .off) { _ in
+                Task { @MainActor in model.showGrid.toggle() }
+            },
+            UIAction(title: "飞线", state: model.showRatsnest ? .on : .off) { _ in
+                Task { @MainActor in model.showRatsnest.toggle() }
+            },
+            UIAction(title: "DRC 标记", state: model.showDRC ? .on : .off) { _ in
+                Task { @MainActor in model.showDRC.toggle() }
+            },
+            UIAction(title: "适应画布", image: UIImage(systemName: "arrow.up.left.and.arrow.down.right")) { _ in
+                Task { @MainActor in model.fitBoard() }
+            }
+        ])
+
+        let editMenu = UIMenu(title: "编辑", image: UIImage(systemName: "pencil"), children: [
+            UIAction(title: "撤销", image: UIImage(systemName: "arrow.uturn.backward"), attributes: model.canUndo ? [] : .disabled) { _ in
+                Task { @MainActor in model.undo() }
+            },
+            UIAction(title: "重做", image: UIImage(systemName: "arrow.uturn.forward"), attributes: model.canRedo ? [] : .disabled) { _ in
+                Task { @MainActor in model.redo() }
+            }
+        ])
+
+        items.append(layerMenu)
+        items.append(viewMenu)
+        items.append(editMenu)
+        return items
     }
 }

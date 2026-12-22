@@ -4,11 +4,13 @@ import SwiftUI
 @main
 struct SwiftEDAApp: App {
     @StateObject private var store = ProjectStore()
+    @StateObject private var settings = AppSettings.shared
 
     var body: some Scene {
         WindowGroup {
             ProjectsView()
                 .environmentObject(store)
+                .environmentObject(settings)
                 .preferredColorScheme(.dark)
         }
     }

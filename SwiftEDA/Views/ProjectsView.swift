@@ -15,6 +15,8 @@ struct ProjectsView: View {
     @State private var pendingDelete: ProjectItem?
     @State private var renameTarget: ProjectItem?
     @State private var renameText: String = ""
+    @State private var showSettings = false
+    @EnvironmentObject private var settings: AppSettings
 
     private struct TemplateItem: Identifiable {
         let id: String
@@ -73,6 +75,11 @@ struct ProjectsView: View {
         .fullScreenCover(item: $opened) { session in
             EditorScreen(design: session.design, url: session.url)
                 .environmentObject(store)
+                .environmentObject(settings)
+        }
+        .sheet(isPresented: $showSettings) {
+            SettingsView()
+                .environmentObject(settings)
         }
         .alert("重命名工程", isPresented: Binding(
             get: { renameTarget != nil },
@@ -139,9 +146,23 @@ struct ProjectsView: View {
                     .foregroundStyle(Color.edTextSecondary)
             }
             Spacer()
-            VStack(alignment: .trailing, spacing: 6) {
-                badge(icon: "pencil.tip", text: "Apple Pencil 悬停 · 双击 · 压感批注")
-                badge(icon: "lock.shield", text: "本地存储 · 离线可用")
+            HStack(spacing: 10) {
+                VStack(alignment: .trailing, spacing: 6) {
+                    badge(icon: "sparkles", text: settings.isAIConfigured ? "AI 助手已就绪 · \(settings.aiProvider.title)" : "AI 助手 · 在设置中配置供应商")
+                    badge(icon: "pencil.tip", text: "Pencil 悬停 · 双击 · 轻捏 · 压感批注")
+                    badge(icon: "lock.shield", text: "本地存储 · 离线可用")
+                }
+                Button {
+                    showSettings = true
+                } label: {
+                    Image(systemName: "gearshape.fill")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(Color.edTextPrimary)
+                        .frame(width: 46, height: 46)
+                        .glassPanel(cornerRadius: 23)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("设置")
             }
         }
     }
