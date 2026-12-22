@@ -25,7 +25,7 @@ final class AIChatViewModel: ObservableObject {
     private var session: AISession?
     private var sessionSignature: String = ""
 
-    init(model: EditorViewModel, settings: AppSettings = .shared, backups: BackupStore = .shared) {
+    init(model: EditorViewModel, settings: AppSettings, backups: BackupStore) {
         self.model = model
         self.settings = settings
         self.backups = backups
@@ -110,7 +110,7 @@ struct AIChatView: View {
 
     init(model: EditorViewModel) {
         self.model = model
-        _vm = StateObject(wrappedValue: AIChatViewModel(model: model))
+        _vm = StateObject(wrappedValue: AIChatViewModel(model: model, settings: AppSettings.shared, backups: BackupStore.shared))
     }
 
     var body: some View {

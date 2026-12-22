@@ -22,7 +22,7 @@ final class PCBToolAPI {
     private let backupStore: BackupStore
     private let settings: AppSettings
 
-    init(model: EditorViewModel, backupStore: BackupStore = .shared, settings: AppSettings = .shared) {
+    init(model: EditorViewModel, backupStore: BackupStore, settings: AppSettings) {
         self.model = model
         self.backupStore = backupStore
         self.settings = settings
