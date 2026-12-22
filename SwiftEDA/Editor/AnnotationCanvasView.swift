@@ -68,9 +68,10 @@ struct AnnotationCanvasView: UIViewRepresentable {
         // 手势开关随「批注模式允许手指绘制」设置实时切换：
         // 允许手指绘制时（默认）由 PencilKit 接管单指落笔，禁用单指平移（双指捏合缩放仍可用）；
         // 仅 Pencil 可写时，手指单指拖动平移画布。
-        let policy: PKCanvasViewDrawingPolicy = model.allowFingerAnnotation ? .anyInput : .pencilOnly
-        if uiView.drawingPolicy != policy {
-            uiView.drawingPolicy = policy
+        if model.allowFingerAnnotation {
+            if uiView.drawingPolicy != .anyInput { uiView.drawingPolicy = .anyInput }
+        } else {
+            if uiView.drawingPolicy != .pencilOnly { uiView.drawingPolicy = .pencilOnly }
         }
         context.coordinator.panGesture?.isEnabled = !model.allowFingerAnnotation
         // 批注模式期间以 PKCanvasView 为唯一数据源：笔迹变化经 delegate 写回 design.annotationData，

@@ -1,4 +1,5 @@
 import Foundation
+import Combine
 import SwiftEDACore
 
 /// 一份 PCB 备份。

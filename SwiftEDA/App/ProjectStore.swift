@@ -1,4 +1,5 @@
 import Foundation
+import Combine
 import SwiftEDACore
 
 /// 工程列表条目。
