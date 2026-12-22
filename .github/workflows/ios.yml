@@ -1,0 +1,82 @@
+name: ios
+
+on:
+  push:
+    branches-ignore:
+      - 'builds/**'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ios-${{ github.ref }}-${{ github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build SwiftEDA (unsigned, macos-latest)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain info
+        run: |
+          set -e
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          swift --version
+          sw_vers
+
+      - name: Build unsigned .app
+        run: |
+          set +e
+          mkdir -p ci-out
+          xcodebuild \
+            -project SwiftEDA.xcodeproj \
+            -scheme SwiftEDA \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/DerivedData \
+            -skipPackagePluginValidation \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            CODE_SIGN_ENTITLEMENTS="" DEVELOPMENT_TEAM="" PROVISIONING_PROFILE_SPECIFIER="" \
+            build > ci-out/build.log 2>&1
+          code=$?
+          echo "$code" > ci-out/xcodebuild.exit
+          echo "xcodebuild exit=$code"
+          grep -n "error:" ci-out/build.log | head -n 120 > ci-out/errors.txt || true
+          echo "---- errors (first 120) ----"
+          cat ci-out/errors.txt || true
+          echo "---- tail ----"
+          tail -n 25 ci-out/build.log || true
+          echo "---- BUILD RESULT ----"
+          grep -E "BUILD SUCCEEDED|BUILD FAILED" ci-out/build.log | tail -n 3 || true
+
+      - name: Wrap payload and zip
+        run: |
+          set +e
+          APP="build/DerivedData/Build/Products/Release-iphoneos/SwiftEDA.app"
+          if [ -d "$APP" ]; then
+            mkdir -p ci-out/payload
+            cp -R "$APP" ci-out/payload/
+            ( cd ci-out && zip -qry SwiftEDA-unsigned.ipa payload && zip -qry SwiftEDA-app.zip payload/SwiftEDA.app )
+            echo "app_found=1" > ci-out/meta.txt
+          else
+            echo "app_found=0" > ci-out/meta.txt
+          fi
+          {
+            echo "commit=${GITHUB_SHA}"
+            echo "ref=${GITHUB_REF_NAME}"
+            echo "run_id=${GITHUB_RUN_ID}"
+            echo "date=$(date -u +%FT%TZ)"
+            echo "xcodebuild_exit=$(cat ci-out/xcodebuild.exit 2>/dev/null || echo -1)"
+          } >> ci-out/meta.txt
+          cat ci-out/meta.txt
+          ls -la ci-out || true
+
+      - name: Publish logs and ipa to builds/ios
+        if: always()
+        run: |
+          bash .github/publish.sh builds/ios ci-out/build.log ci-out/errors.txt ci-out/meta.txt ci-out/SwiftEDA-unsigned.ipa ci-out/SwiftEDA-app.zip

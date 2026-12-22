@@ -1,0 +1,190 @@
+# SwiftEDA（JLCEDA Pro iOS 原生重构）
+
+> 纯 Swift（SwiftUI + CoreGraphics + PencilKit）的 iPad/iPhone PCB 设计工具，目标是做 JLCEDA 专业版的 iOS 原生替代。
+>
+> **CI**：每次 push 由 GitHub Actions（`macos-latest`）编译**未签名** `.app`，套上 `payload/` 目录压成 `SwiftEDA-unsigned.ipa`，并把完整构建日志与产物推到独立分支 **`builds/ios`**（Actions 日志需要登录才能看，分支产物用 git 就能取）。
+>
+> ```bash
+> git fetch origin builds/ios
+> git show origin/builds/ios:BUILD.md        # 构建状态 + 文件清单
+> git show origin/builds/ios:errors.txt      # 编译错误摘录
+> git show origin/builds/ios:build.log       # 完整 xcodebuild 日志
+> git show origin/builds/ios:SwiftEDA-unsigned.ipa > SwiftEDA-unsigned.ipa
+> ```
+
+# SwiftEDA MVP
+
+纯 Swift 编写的 iPad / iPhone 原生 PCB 查看与草图编辑器（SwiftUI + CoreGraphics + PencilKit），
+用作「iOS 上没有嘉立创 EDA 专业版 + Apple Pencil 工作流」这一空白的自研 MVP。
+
+> 状态：**MVP 源码已全部完成**。核心库 `SwiftEDACore` 在 Linux Swift 6.0.3 上真实编译并通过 24 项单元测试；
+> iOS App 层（SwiftUI / UIKit / PencilKit）在 Linux 上仅能做 `swiftc -parse` 语法检查（19 个文件全部通过），
+> **尚未在 Xcode / iOS SDK 下编译过**，首次在 Mac 上打开时可能需要少量类型/API 调整，见「在 Mac 上构建」。
+
+---
+
+## 一、MVP 能做什么
+
+| 模块 | 能力 |
+| --- | --- |
+| 工程管理 | 首页模板卡片（NE555 闪烁灯示例 / 空白板 60×40 / 80×60）；本地工程列表 `Documents/Projects/*.swifteda`；重命名、删除；JSON 存储、离线可用 |
+| 画布 | CoreGraphics 自绘：板材底色、圆角板框、栅格点、顶/底层走线、丝印（器件外框 + 1 脚标记 + 位号/数值）、焊盘/过孔/钻孔、飞线、选中高亮、DRC 标记 |
+| 手势 | 单指空白拖动平移；双指拖动平移；双指捏合以两指中点为中心缩放；顶栏 ±/适应屏幕/缩放百分比 |
+| 选择检查器 | 点选器件 / 焊盘 / 走线 / 过孔，右侧检查器展示属性；顺时针旋转 90°、删除、取消选中；删除器件后自动清理孤立网络 |
+| 编辑 | 「选择」工具下直接拖动器件（半格吸附、限制在板框内）；走线工具 45°/任意角度、多档线宽、从焊盘起笔自动继承网络；过孔工具放置 F.Cu↔B.Cu 过孔并继承网络；放置工具从 10 个封装模板中选择并连续放置 |
+| 辅助 | 飞线 Ratsnest（最小生成树）；DRC 检查（线宽、间距、孔径、焊环、板边）；两点测量（mm / mil、Δx / Δy，自动吸附焊盘与过孔）；撤销 / 重做（60 步）；1.2s 防抖自动保存 + 退后台保存 |
+| Apple Pencil | 「批注」工具 = PencilKit 画布：仅 Pencil 可书写（`.pencilOnly`）、压感与倾斜由系统处理、系统工具面板可选笔/橡皮/颜色；手指平移 + 捏合缩放；笔迹以 `PKDrawing` 数据随工程 JSON 保存 |
+| Pencil 增强 | 笔悬停（iPadOS 16+ `UIHoverGestureRecognizer`）显示落点十字 + 毫米坐标；双击笔杆（`UIPencilInteraction`）在「批注」与上一个工具之间切换 |
+| 导出 | Gerber + Excellon（顶层/底层铜箔、板框、PTH 钻孔 4 个文件）；2000×1400 PNG 快照；`.swifteda` 工程文件；均通过系统分享面板保存/发送 |
+
+### 示例工程「NE555 闪烁灯」
+
+`SampleDesigns.blinky555()`：60×42 mm 双面板，8 个全插件器件（2P 电源排针、DIP-8 NE555、10k、68k、330Ω、LED、10uF、10nF），
+22 焊盘、30 段走线、3 个过孔、7 个网络。**已布通（飞线 = 0）且 DRC = 0 违规**，是测试回归基准。
+
+---
+
+## 二、目录结构
+
+```
+SwiftEDA/
+├── README.md
+├── .gitignore
+├── SwiftEDA.xcodeproj/            # 手写 Xcode 16 工程（objectVersion 77）
+│   ├── project.pbxproj            # 应用 target 使用 PBXFileSystemSynchronizedRootGroup 自动收录 SwiftEDA/ 目录
+│   ├── project.xcworkspace/
+│   └── xcshareddata/xcschemes/SwiftEDA.xcscheme
+├── SwiftEDACore/                  # 本地 Swift Package（纯 Swift，无 UIKit 依赖，可跨平台编译）
+│   ├── Package.swift              # tools 5.9；platforms: iOS 17 / macOS 14；产品 SwiftEDACore
+│   ├── Sources/SwiftEDACore/
+│   │   ├── Geometry.swift         # Vec2 / Size2 / Box，距离与相交工具
+│   │   ├── Model.swift            # LayerID、Pad、Component、Track、Via、Net、BoardShape、DesignRules、Design、DesignStats
+│   │   ├── FootprintLibrary.swift # 10 个封装模板（0603 R/C、0805 LED、SOIC-8、DIP-8、轴向电阻、径向电容、直插 LED、1×4 排针、2P 电源座）
+│   │   ├── Design+Editing.swift   # 命中测试、放置/删除/移动/旋转、添加走线与过孔、网络管理
+│   │   ├── Viewport.swift         # 屏幕↔板坐标、平移、绕点缩放、适应屏幕
+│   │   ├── Routing.swift          # 45° 折线与任意角度走线路径生成
+│   │   ├── Ratsnest.swift         # 并查集 + Prim MST 生成飞线
+│   │   ├── DRC.swift              # 设计规则检查
+│   │   ├── GerberExporter.swift   # Gerber RS-274X + Excellon 钻孔导出
+│   │   ├── SampleDesigns.swift    # 空白板 / NE555 闪烁灯示例
+│   │   └── Codec.swift            # .swifteda JSON 编解码（iso8601 日期、缺字段容错）
+│   └── Tests/SwiftEDACoreTests/SwiftEDACoreTests.swift   # 24 个 XCTest
+└── SwiftEDA/                      # iOS App 源码（由 synced root group 自动归属 target）
+    ├── App/
+    │   ├── SwiftEDAApp.swift      # @main 入口
+    │   └── ProjectStore.swift     # Documents/Projects 仓库
+    ├── Editor/
+    │   ├── EditorTool.swift       # 工具枚举、Selection、DraftRoute、Measurement、Toast、Inspector 模型
+    │   ├── EditorViewModel.swift  # @MainActor 状态机：工具、视口、选择、撤销栈、自动保存
+    │   ├── BoardRenderer.swift    # CoreGraphics 渲染器（画布与 PNG 快照共用）
+    │   ├── BoardCanvasUIView.swift# 画布 UIView：触摸、双指手势、Pencil 悬停、双击
+    │   ├── AnnotationCanvasView.swift # PencilKit 批注层
+    │   └── BoardSnapshot.swift    # 离屏 PNG 渲染
+    ├── Views/
+    │   ├── ProjectsView.swift     # 首页
+    │   ├── EditorScreen.swift     # 编辑器主界面 + Toast + 帮助浮层
+    │   ├── TopBarView.swift       # 顶栏
+    │   ├── LayerPanelView.swift   # 图层面板
+    │   ├── ToolDockView.swift     # 底部工具坞
+    │   ├── InspectorView.swift    # 右侧检查器 + ChoiceChip
+    │   ├── StatusBarView.swift    # 状态条
+    │   ├── PartPickerSheet.swift  # 器件选择
+    │   ├── DRCSheet.swift         # DRC 结果
+    │   ├── ExportSheet.swift      # 导出与分享
+    │   └── FlowLayout.swift       # 自动换行布局
+    ├── Theme.swift                # 配色、玻璃面板、按钮组件
+    └── Assets.xcassets/           # AppIcon（1024 脚本生成图）、AccentColor
+```
+
+代码规模：核心库约 2255 行 + 测试 574 行；App 层 19 个文件约 4000 行。
+
+---
+
+## 三、在 Mac 上构建（Xcode 16 及以上，iOS 17+ SDK）
+
+1. 把整个 `SwiftEDA/` 文件夹拷到 Mac（保持 `SwiftEDA.xcodeproj`、`SwiftEDA/`、`SwiftEDACore/` 三者的相对位置不变）。
+2. 双击 `SwiftEDA.xcodeproj` 或 `open SwiftEDA.xcodeproj`。
+3. 左侧选择 **SwiftEDA** target → Signing & Capabilities → 选择你的 Team（真机需要，模拟器可跳过）。
+4. 选择任一 iPad 模拟器（建议 iPad Pro 11-inch (M4)）或 iPad 真机，⌘R 运行。
+5. 首页点「NE555 闪烁灯」模板即可看到已布通示例；点「空白板」从零开始。
+
+### 手写工程文件的说明
+
+- `project.pbxproj` 使用 Xcode 16 的 `PBXFileSystemSynchronizedRootGroup`：`SwiftEDA/` 目录下所有 `.swift` 与 `Assets.xcassets` 会自动加入 target，不需要手动 add files。
+- `SwiftEDACore` 通过 `XCLocalSwiftPackageReference`（`relativePath = SwiftEDACore`）引用，由 `XCSwiftPackageProductDependency` 链接进 Frameworks。
+- 已在 Linux 做过校验：括号平衡、18 个 UUID 全部定义且被引用、workspace / scheme XML 合法。但**没有用真实 Xcode 打开验证过**。如果遇到工程无法打开或依赖解析失败，走下面的兜底方案：
+
+### 兜底：3 分钟手工新建工程
+
+1. Xcode → File → New → Project → iOS → App，Product Name `SwiftEDA`，Interface **SwiftUI**，Language **Swift**，保存到 `SwiftEDA/` 同级目录。
+2. 删除模板生成的 `SwiftEDAApp.swift` 与 `ContentView.swift`，把本仓库 `SwiftEDA/SwiftEDA/` 下的 `App/ Editor/ Views/ Theme.swift Assets.xcassets` 拖进新工程的同名文件夹（勾选 Copy items if needed / Create groups）。
+3. File → Add Package Dependencies → 左下角 **Add Local…** → 选择 `SwiftEDACore` 文件夹 → 添加产品 `SwiftEDACore` 到 `SwiftEDA` target。
+4. target → General → Deployment Target 设为 iOS 17.0；「Minimum Deployments」保持 iPad & iPhone。
+5. 如需要，在 Info 里加入 `UIFileSharingEnabled = YES`、`LSSupportsOpeningDocumentsInPlace = YES`（以便「文件」App 查看 `Projects` 目录）。
+
+---
+
+## 四、已做的验证
+
+### 1. 核心库：真实编译 + 24 项单元测试全部通过
+
+环境：Linux x86_64，Swift 6.0.3（`swift-6.0.3-RELEASE-ubuntu22.04`）。
+
+```bash
+cd SwiftEDACore
+swift test
+# Executed 24 tests, with 0 failures (0 unexpected) in 0.239 (0.239) seconds
+```
+
+测试覆盖：几何与旋转、线段距离与相交、焊盘形状命中、视口缩放锚点不变 / 平移 / 适配 / 边界、45° 走线路径、示例工程结构（8 器件 / 22 焊盘 / 30 走线 / 3 过孔 / 7 网络）、示例「完全布通 + DRC 0 违规」、命中优先级与隐藏层、网络查找、移动与旋转器件、放置自动位号与网络、封装库坐标、删除与孤立网络清理、删线后飞线重现、DRC 各类违规检出、Gerber 内容与计数、Codec 编解码回环、缺字段容错、空白板、约 2 ms 级性能测试。
+
+### 2. App 层：仅语法解析
+
+```bash
+cd SwiftEDA
+for f in $(find . -name "*.swift"); do swiftc -parse "$f"; done   # 19 个文件全部通过
+```
+
+Linux 上没有 Xcode / iOS SDK，因此 **SwiftUI、UIKit、PencilKit 相关代码没有经过类型检查**。首次在 Xcode 中编译若报错，最可能出现在以下几类位置（均为小改动）：
+
+- 个别 SF Symbols 名称在特定系统版本不存在（仅影响显示，不影响编译）；
+- Swift 6 严格并发模式下 `@MainActor` 隔离相关的警告升级为错误——工程已固定 `SWIFT_VERSION = 5.0`（Swift 5 语言模式）；
+- PencilKit / UIKit API 签名细节（`PKToolPicker.shared(for:)`、`UIPencilInteraction`、`UIHoverGestureRecognizer` 均为 iOS 17 SDK 已有 API）。
+
+---
+
+## 五、使用操作速查
+
+| 操作 | 手指 / Pencil |
+| --- | --- |
+| 平移画布 | 空白处单指拖动；或任意位置双指拖动 |
+| 缩放 | 双指捏合（以两指中点为中心）；或顶栏 − / + / 适应屏幕 |
+| 选中对象 | 「选择」工具点按器件 / 焊盘 / 走线 / 过孔 |
+| 移动器件 | 「选择」工具按住器件或它的焊盘拖动（吸附半格栅格，限制在板框内）；松手后一次撤销可还原 |
+| 旋转器件 | 选中后在右侧检查器点「顺时针旋转 90°」 |
+| 走线 | 切到「走线」，在右侧选布线层 / 线宽 / 45°，从焊盘或空白处按住拖动，松手完成；起笔落在焊盘上自动继承网络 |
+| 放置过孔 | 切到「过孔」点按画布；落在走线 / 焊盘 / 过孔上自动继承网络 |
+| 放置器件 | 切到「放置」弹出器件选择（或直接点工具坞的「放置」），点按画布连续放置 |
+| 测量 | 切到「测量」按住拖动；自动吸附焊盘 / 过孔中心与栅格 |
+| 撤销 / 重做 | 顶栏左箭头 / 右箭头（最多 60 步） |
+| 批注 | 点「批注」或 **双击 Apple Pencil 笔杆**；系统工具面板切换笔、橡皮、颜色；仅 Pencil 能画，手指负责平移缩放；再双击返回上一个工具 |
+| 图层显隐 | 左侧图层面板眼睛按钮；点按铜层设当前布线层 |
+| 导出 | 顶栏分享按钮 → Gerber×4 / PNG 快照 / .swifteda 工程 → 系统分享 |
+
+---
+
+## 六、已知限制（MVP 范围）
+
+- 无原理图与网表导入、无推挤/自动布线、无覆铜、无多选与框选、无自由旋转（仅 90°）。
+- Gerber 导出为简化实现：走线按直线段、圆形/矩形焊盘、板框单线输出，**投板前请在专业 CAM 工具复核**；钻孔为公制 Excellon，仅 PTH 文件。
+- 批注笔迹存储在工程 JSON 的 `annotationData`（PKDrawing 归档数据），不参与 DRC 与制造导出。
+- 无 iCloud 同步与云端协作；工程仅保存在本机 `Documents/Projects`。
+- DRC 在每次状态变化时同步重算（MVP 规模 < 200 元件足够快），未做增量优化。
+
+## 七、后续路线（建议优先级）
+
+1. 在 Xcode 真机 / 模拟器上编译跑通并录屏验证 Pencil 悬停、双击、压感批注。
+2. 覆铜（GND 平面）与更多 DRC 规则；走线推挤与自动避让。
+3. 从 JSON 网表导入（可以先做嘉立创 EDA 专业版 JSON 导出格式的适配层）。
+4. SwiftUI Canvas 实时预览 / ProMotion 优化、Pointer 触控板右键菜单。
+5. iCloud Drive 同步、iPad 分屏与 Stage Manager 窗口适配（当前 `UIRequiresFullScreen = NO` 已允许）。

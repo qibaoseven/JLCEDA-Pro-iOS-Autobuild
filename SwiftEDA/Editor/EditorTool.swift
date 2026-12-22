@@ -1,0 +1,126 @@
+import Foundation
+
+/// 编辑器工具。
+enum EditorTool: String, CaseIterable, Identifiable {
+    case select
+    case route
+    case via
+    case place
+    case measure
+    case annotate
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .select: return "选择"
+        case .route: return "走线"
+        case .via: return "过孔"
+        case .place: return "放置"
+        case .measure: return "测量"
+        case .annotate: return "批注"
+        }
+    }
+
+    /// SF Symbols 名称。
+    var icon: String {
+        switch self {
+        case .select: return "cursorarrow"
+        case .route: return "scribble"
+        case .via: return "circle.circle"
+        case .place: return "square.grid.2x2"
+        case .measure: return "ruler"
+        case .annotate: return "pencil.tip"
+        }
+    }
+
+    /// 底栏提示文案。
+    var hint: String {
+        switch self {
+        case .select: return "点按选中，拖动器件移动，空白处拖动平移画布"
+        case .route: return "从焊盘或空白处按住拖动走线，松手完成"
+        case .via: return "点按画布放置过孔（连通顶层与底层）"
+        case .place: return "点按画布放置器件，可连续放置"
+        case .measure: return "按住拖动测量两点距离"
+        case .annotate: return "Apple Pencil 自由书写，双指缩放平移"
+        }
+    }
+}
+
+/// 画布选中对象。
+enum Selection: Equatable {
+    case component(UUID)
+    case pad(componentID: UUID, padID: UUID)
+    case track(UUID)
+    case via(UUID)
+}
+
+/// 正在拖拽中的走线预览。
+struct DraftRoute: Equatable {
+    var start: Vec2
+    var end: Vec2
+    var layer: LayerID
+    var width: Double
+    var netID: UUID?
+    var path: [Vec2]
+
+    var length: Double { RouteEngine.length(of: path) }
+}
+
+/// 两点测量。
+struct Measurement: Equatable {
+    var start: Vec2
+    var end: Vec2
+
+    var distance: Double { start.distance(to: end) }
+    var dx: Double { abs(end.x - start.x) }
+    var dy: Double { abs(end.y - start.y) }
+    var mil: Double { distance / 0.0254 }
+}
+
+/// 轻提示。
+struct Toast: Equatable, Identifiable {
+    let id = UUID()
+    let text: String
+    var isError: Bool = false
+}
+
+// MARK: - Inspector models
+
+struct InfoRow: Identifiable, Equatable {
+    let id = UUID()
+    let label: String
+    let value: String
+}
+
+enum InspectorAction: String, Identifiable {
+    case rotate
+    case delete
+    case deselect
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .rotate: return "顺时针旋转 90°"
+        case .delete: return "删除"
+        case .deselect: return "取消选中"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .rotate: return "rotate.right"
+        case .delete: return "trash"
+        case .deselect: return "xmark"
+        }
+    }
+}
+
+struct InspectorContent: Equatable {
+    let kind: String
+    let title: String
+    let accentHex: UInt32
+    let rows: [InfoRow]
+    let actions: [InspectorAction]
+}
