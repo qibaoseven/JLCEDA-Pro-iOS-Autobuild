@@ -1,0 +1,23 @@
+name: probe
+
+on:
+  push:
+    paths:
+      - '.github/workflows/probe.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Probe Actions availability
+        run: |
+          echo "probe ok $(date -u +%FT%TZ) commit=$GITHUB_SHA run=$GITHUB_RUN_ID" > probe.md
+          cat probe.md
+      - name: Publish probe branch
+        run: |
+          bash .github/publish.sh builds/probe probe.md
