@@ -1,4 +1,5 @@
 import Foundation
+import SwiftEDACore
 
 /// 编辑器工具。
 enum EditorTool: String, CaseIterable, Identifiable {

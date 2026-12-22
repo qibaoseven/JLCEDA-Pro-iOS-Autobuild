@@ -419,6 +419,7 @@ final class BoardCanvasUIView: UIView, UIGestureRecognizerDelegate, UIPencilInte
 
     /// Apple Pencil 轻点两下（第二代及以上笔杆双击 / Pro 轻捏由系统另行处理）。
     /// 若用户在「设置 > Apple Pencil > 轻点两下」里选择了「忽略」，则不覆盖系统行为。
+    @available(iOS 17.5, *)
     func pencilInteraction(_ interaction: UIPencilInteraction, didReceiveTap tap: UIPencilInteraction.Tap) {
         guard UIPencilInteraction.preferredTapAction != .ignore else { return }
         model?.handlePencilDoubleTap()

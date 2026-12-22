@@ -250,6 +250,7 @@ final class PCBToolAPI {
 
     func execute(name: String, arguments: [String: Any]) -> String {
         guard let model else { return fail("编辑器未就绪") }
+        let args = arguments
 
         switch name {
         case "get_design_state":
@@ -675,7 +676,7 @@ final class PCBToolAPI {
 
     // MARK: - Small helpers
 
-    private func findComponent(reference: String?, id: String?, point: Vec2?, in design: Design) -> Component? {
+    private func findComponent(reference: String? = nil, id: String? = nil, point: Vec2? = nil, in design: Design) -> Component? {
         if let reference {
             if let c = design.components.first(where: { $0.reference.caseInsensitiveCompare(reference) == .orderedSame }) { return c }
         }
@@ -696,7 +697,7 @@ final class PCBToolAPI {
         return nil
     }
 
-    private func parseCopperLayer(_ raw: String?) -> LayerID? {
+    nonisolated private func parseCopperLayer(_ raw: String?) -> LayerID? {
         guard let raw else { return nil }
         switch raw.trimmingCharacters(in: .whitespaces).lowercased() {
         case "f.cu", "top", "topcopper", "top_copper", "f_cu", "顶层", "顶层铜箔": return .topCopper
@@ -714,21 +715,21 @@ final class PCBToolAPI {
         return net.id
     }
 
-    private func distanceToTrack(_ p: Vec2, _ t: Track) -> Double {
+    nonisolated private func distanceToTrack(_ p: Vec2, _ t: Track) -> Double {
         Geometry.pointSegmentDistance(p, t.start, t.end).distance
     }
 
-    private func pointArg(_ args: [String: Any]) -> Vec2? {
+    nonisolated private func pointArg(_ args: [String: Any]) -> Vec2? {
         guard let x = number(args, "x"), let y = number(args, "y") else { return nil }
         return Vec2(x, y)
     }
 
-    private func string(_ args: [String: Any], _ key: String) -> String? {
+    nonisolated private func string(_ args: [String: Any], _ key: String) -> String? {
         if let s = args[key] as? String { return s }
         return nil
     }
 
-    private func number(_ args: [String: Any], _ key: String) -> Double? {
+    nonisolated private func number(_ args: [String: Any], _ key: String) -> Double? {
         if let d = args[key] as? Double { return d }
         if let i = args[key] as? Int { return Double(i) }
         if let n = args[key] as? NSNumber { return n.doubleValue }
@@ -736,7 +737,7 @@ final class PCBToolAPI {
         return nil
     }
 
-    private func doubleValue(_ any: Any) -> Double? {
+    nonisolated private func doubleValue(_ any: Any) -> Double? {
         if let d = any as? Double { return d }
         if let i = any as? Int { return Double(i) }
         if let n = any as? NSNumber { return n.doubleValue }
@@ -744,26 +745,26 @@ final class PCBToolAPI {
         return nil
     }
 
-    private func round2(_ v: Double) -> Double { (v * 100).rounded() / 100 }
-    private func round3(_ v: Double) -> Double { (v * 1000).rounded() / 1000 }
+    nonisolated private func round2(_ v: Double) -> Double { (v * 100).rounded() / 100 }
+    nonisolated private func round3(_ v: Double) -> Double { (v * 1000).rounded() / 1000 }
 
-    private func sanitizedReason(_ r: String) -> String {
+    nonisolated private func sanitizedReason(_ r: String) -> String {
         let allowed = r.unicodeScalars.map { CharacterSet.alphanumerics.contains($0) || $0 == "-" ? Character($0) : "_" }
         let s = String(allowed.prefix(16))
         return s.isEmpty ? "ai" : s
     }
 
-    private func isoString(_ date: Date) -> String {
+    nonisolated private func isoString(_ date: Date) -> String {
         let f = ISO8601DateFormatter()
         return f.string(from: date)
     }
 
-    private func baseName(_ design: Design) -> String {
+    nonisolated private func baseName(_ design: Design) -> String {
         let file = DesignCodec.fileName(for: design.name)
         return (file as NSString).deletingPathExtension
     }
 
-    private func exportDirectory() -> URL {
+    nonisolated private func exportDirectory() -> URL {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("SwiftEDA-AI-Export", isDirectory: true)
         if !FileManager.default.fileExists(atPath: dir.path) {
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -783,7 +784,7 @@ final class PCBToolAPI {
         }
     }
 
-    private func findNetNameInJSON(_ raw: String) -> String {
+    nonisolated private func findNetNameInJSON(_ raw: String) -> String {
         if let data = raw.data(using: .utf8),
            let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
            let net = dict["net"] as? String {
@@ -792,10 +793,10 @@ final class PCBToolAPI {
         return ""
     }
 
-    private func ok(_ payload: [String: Any]) -> String { encode(payload) }
-    private func fail(_ message: String) -> String { encode(["error": message]) }
+    nonisolated private func ok(_ payload: [String: Any]) -> String { encode(payload) }
+    nonisolated private func fail(_ message: String) -> String { encode(["error": message]) }
 
-    private func encode(_ object: Any) -> String {
+    nonisolated private func encode(_ object: Any) -> String {
         if let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]),
            let s = String(data: data, encoding: .utf8) {
             return s
