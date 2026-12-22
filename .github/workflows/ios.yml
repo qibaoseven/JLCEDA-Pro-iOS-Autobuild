@@ -9,10 +9,6 @@ on:
 permissions:
   contents: write
 
-concurrency:
-  group: ios-build
-  cancel-in-progress: false
-
 # 说明（参考 OpenRouting-iOS-Autobuild 的踩坑记录）：
 # 2026-11 起 GitHub 托管的 macos-latest runner 容量紧张，macOS job 可能在队列里等待很久，
 # 甚至被静默丢弃（not acquired by Runner of type hosted），从头到尾没有日志。
