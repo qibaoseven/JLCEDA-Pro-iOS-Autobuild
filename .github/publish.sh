@@ -33,6 +33,9 @@ fi
 STATUS="FAILED"
 if grep -q '^xcodebuild_exit=0$' /tmp/publish/meta.txt 2>/dev/null && grep -q '^app_found=1$' /tmp/publish/meta.txt 2>/dev/null; then
   STATUS="SUCCESS"
+elif grep -q '^build_job_result=' /tmp/publish/job-status.txt 2>/dev/null; then
+  # macOS job was queued/dropped or failed before producing meta.txt
+  STATUS="NO_MACOS_RESULT ($(grep '^build_job_result=' /tmp/publish/job-status.txt | head -1))"
 fi
 
 {
@@ -43,6 +46,13 @@ fi
   echo "- ref: ${GITHUB_REF_NAME:-unknown}"
   echo "- run: ${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-}/actions/runs/${GITHUB_RUN_ID:-0}"
   echo
+  if [ -f /tmp/publish/job-status.txt ]; then
+    echo "## job status"
+    echo '```'
+    cat /tmp/publish/job-status.txt
+    echo '```'
+    echo
+  fi
   echo "## meta"
   echo '```'
   cat /tmp/publish/meta.txt 2>/dev/null || echo '(no meta)'

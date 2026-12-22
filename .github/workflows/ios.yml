@@ -10,13 +10,22 @@ permissions:
   contents: write
 
 concurrency:
-  group: ios-${{ github.ref }}-${{ github.run_id }}
+  group: ios-build
   cancel-in-progress: false
 
+# 说明（参考 OpenRouting-iOS-Autobuild 的踩坑记录）：
+# 2026-11 起 GitHub 托管的 macos-latest runner 容量紧张，macOS job 可能在队列里等待很久，
+# 甚至被静默丢弃（not acquired by Runner of type hosted），从头到尾没有日志。
+# 因此这里拆成两个 job：
+#   build   —— macos-latest 上未签名 xcodebuild，产物用 upload-artifact 交给 publish；
+#   publish —— ubuntu-latest，needs: build + if: always()，不管 macOS 成功、失败还是被丢弃，
+#              都会把「状态 + 日志 + errors.txt + ipa」推到独立分支 builds/ios（git fetch 即可读）。
 jobs:
   build:
     name: Build SwiftEDA (unsigned, macos-latest)
     runs-on: macos-latest
+    continue-on-error: true
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
@@ -46,8 +55,8 @@ jobs:
           code=$?
           echo "$code" > ci-out/xcodebuild.exit
           echo "xcodebuild exit=$code"
-          grep -n "error:" ci-out/build.log | head -n 120 > ci-out/errors.txt || true
-          echo "---- errors (first 120) ----"
+          grep -n "error:" ci-out/build.log | head -n 200 > ci-out/errors.txt || true
+          echo "---- errors (first 200) ----"
           cat ci-out/errors.txt || true
           echo "---- tail ----"
           tail -n 25 ci-out/build.log || true
@@ -76,7 +85,54 @@ jobs:
           cat ci-out/meta.txt
           ls -la ci-out || true
 
+      - name: Upload build outputs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-build
+          path: ci-out/
+          if-no-files-found: warn
+          retention-days: 3
+
+  publish:
+    name: publish builds/ios
+    runs-on: ubuntu-latest
+    needs: build
+    if: always()
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download build outputs
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: ios-build
+          path: ci-out
+
+      - name: Record job status (even if macOS build was dropped in queue)
+        run: |
+          mkdir -p ci-out
+          {
+            echo "build_job_result=${{ needs.build.result }}"
+            echo "commit=${{ github.sha }}"
+            echo "ref=${{ github.ref_name }}"
+            echo "run_id=${{ github.run_id }}"
+            echo "date=$(date -u +%FT%TZ)"
+          } > ci-out/job-status.txt
+          cat ci-out/job-status.txt
+          if [ ! -f ci-out/meta.txt ]; then
+            {
+              echo "app_found=0"
+              echo "xcodebuild_exit=-1"
+              echo "reason=macos job result=${{ needs.build.result }} (queued/dropped, cancelled, or failed before build produced meta.txt)"
+              cat ci-out/job-status.txt
+            } > ci-out/meta.txt
+          fi
+          [ -f ci-out/build.log ] || echo "no build.log: macOS job result=${{ needs.build.result }} (runner not acquired / dropped in queue, or failed before logging)" > ci-out/build.log
+          [ -f ci-out/errors.txt ] || echo "no errors.txt: see job-status.txt" > ci-out/errors.txt
+          ls -la ci-out
+
       - name: Publish logs and ipa to builds/ios
         if: always()
         run: |
-          bash .github/publish.sh builds/ios ci-out/build.log ci-out/errors.txt ci-out/meta.txt ci-out/SwiftEDA-unsigned.ipa ci-out/SwiftEDA-app.zip
+          bash .github/publish.sh builds/ios ci-out/build.log ci-out/errors.txt ci-out/meta.txt ci-out/job-status.txt ci-out/SwiftEDA-unsigned.ipa ci-out/SwiftEDA-app.zip
