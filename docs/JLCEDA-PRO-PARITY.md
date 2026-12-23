@@ -1,11 +1,20 @@
-# JLCEDA 专业版（EasyEDA Pro）功能对照矩阵 · SwiftEDA 0.2.0
+# JLCEDA 专业版（EasyEDA Pro）功能对照矩阵 · SwiftEDA 0.3.0
 
 > 目标：**全面对标 JLCEDA 专业版，一个功能不少**；同时"鼠标功能保留、手指能用完整功能、Apple Pencil 更顺手"。
 >
 > 本文件诚实标注每一项能力的当前状态：✅ 已实现 · 🚧 部分实现（说明差距）· ❌ 尚未实现（说明计划位置）。
-> 0.2.0 是单机纯 Swift 工程：**不依赖任何后端、不调用嘉立创私有接口**，所有数据保存在本机 `Documents/`。
+> 0.3.0 是单机纯 Swift 工程：**不依赖任何后端、不调用嘉立创私有接口**，所有数据保存在本机 `Documents/`。
 
 图例：✅ 已实现并可离线使用 · 🚧 可用但有简化/缺口 · ❌ 未实现（后续里程碑）
+
+## 0.3.0 本次补齐的五项缺口 + 自动布线尝试
+
+- **原理图 / ERC**：`Schematic` 模型 + `SchematicEngine`（并查集网表、`generated(from:)` 由 PCB 生成简化原理图、`sync` 双向同步器件/焊盘网络、`runERC` 检出未连接引脚/单引脚网络/重复位号/缺值/悬空导线/孤立器件）；App 新增 `SchematicEditorScreen`（Canvas 绘制、点引脚→点引脚连线、拖符号、放置符号与网络标签、ERC 面板、同步回 PCB）。**简化点**：符号为通用矩形体、连线为点对点直线，无层次化原理图/总线/图框。
+- **覆铜 / 泪滴 / 禁止区域 / 任意板框 / 多层 / 差分对**：`CopperPour` + 扫描线填充引擎（避开异网络焊盘/走线/过孔与禁布区、支持网格间距）、`KeepoutZone`（DRC 第 10 项 + 自动布线避让）、`TeardropEngine`（导出为 G36/G37 区域）、`BoardShape.outline` 任意多边形板框（命中/DRC 板边/渲染/导出全部适配）、`LayerID` 增加 In1.Cu–In4.Cu + `copperLayerCount` 2/4/6、`DifferentialPair` 登记 + 成对布线 + 蛇形等长工具。**简化点**：铺铜不做孤岛移除/热焊盘/挖空多边形；内层只有铜层，无介质厚度/阻抗/盲埋孔。
+- **多选编辑 / 推挤 / 自动布线**：框选（`.boxSelect` 工具 + 拖框）、点按加选、复制/粘贴/加一份/横竖排/3×3 阵列、6 种对齐、水平/垂直等距、水平/垂直翻转、⌘C/V/D/A；`PushShoveEngine` 简化推挤（把挡路的不同网络走线沿垂直方向平移）；`Autorouter` 内置网格 A* 自动布线（双层 + 过孔换层，八方向，避开焊盘/走线/禁布区）。**简化点**：推挤为平移近似而非完整 rip-up & reroute；A* 只支持两层无 rip-up。
+- **Gerber 预览 / 3D / KiCad 导入 / 一键下单资料包**：`GerberParser` 读回导出的各层（FSLAX46/MOMM/ADD/D01-03/G36-37）→ `GerberPreviewSheet` 叠层显示 + 图层开关；`Board3DSheet`（SceneKit：板材 1.6mm、走线、焊盘、过孔、器件体，可旋转缩放）；`KiCADImporter.parse` 解析 `.kicad_pcb`（网表/footprint 焊盘/segment/via/Edge.Cuts）→ 首页「导入 KiCad」；导出面板「一键下单资料包」= Gerber + 钻孔 + BOM + CPL + 下单说明.md 本地打包分享。**简化点**：3D 无 STEP/真实封装模型；一键下单是资料包而非调用板厂私有下单接口；EasyEDA 导入未做。
+- **AI 流式 + 多模态 + 新工具**：`AISession` 改为 SSE 流式（OpenAI `stream:true` / Anthropic `message_start/content_block_delta/input_json_delta`），`onDelta` 增量刷新气泡；支持发送画布 PNG 截图（OpenAI `image_url` data URL、Anthropic `image` base64，输入栏开关默认开）；`PCBToolAPI` 工具从 27 个扩到 **42 个**（新增 auto_route / set_layer_count / add_teardrops / add_copper_pour / delete_pour / add_keepout / add_diff_pair / duplicate_components / array_components / arrange_components / schematic / export_dsn / import_ses 等）。
+- **自动布线（OpenRouting / FreeRouting 路径）**：① 内置 `Autorouter` 已在 App 内可用（检查器「一键自动布线」/ AI `auto_route`）；② `DSNExporter` 导出 Specctra DSN（mm 10000 分辨率、层/板框/过孔/布局/封装/网络/布线）、`SESImporter` 导入 SES wire path 与 via（AI `export_dsn` / `import_ses`），与 FreeRouting 规范一致但**未与 OpenRouting-iOS 真机联调**；OpenRouting（FreeRouting 2.0.2 + Qt iOS）仍为参考仓库，未编进本 App。
 
 ## 1. 工程 / 文档
 
@@ -13,143 +22,145 @@
 | --- | --- | --- |
 | 新建工程（多模板） | ✅ | 首页模板卡（NE555 示例、空白板 60×40、80×60），`SampleDesigns` |
 | 本地工程列表 / 打开 / 重命名 / 删除 | ✅ | `ProjectStore` → `Documents/Projects/*.swifteda` |
-| 工程格式（JSON） | ✅ | `.swifteda`（`DesignCodec`，ISO8601、缺字段容错、版本号 `formatVersion`） |
-| 工程信息（名称、板框、规则、统计） | ✅ | 检查器「工程概览」：器件/焊盘/走线/过孔/网络/布线长度/飞线/DRC |
+| 工程格式（JSON） | ✅ | `.swifteda`（`DesignCodec`，`formatVersion = 2`，缺字段容错；新增 pours/keepouts/diffPairs/schematic） |
+| 工程信息（名称、板框、规则、统计） | ✅ | 检查器「工程概览」+ 板级工具卡 |
 | 自动保存 + 退后台保存 | ✅ | 1.2 s 防抖自动保存 + `scenePhase` 保存 |
 | 多板 / 面板化（拼板） | ❌ | 计划：多 `Design` 组合 + V-Cut/邮票孔面板 |
-| 版本历史 | 🚧 | 已有 AI 前自动备份（7 天）+ 撤销 60 步；无按工程的历史版本浏览 UI |
-| 导入 JLCEDA / EasyEDA JSON、KiCad、Altium | ❌ | 计划：先做 KiCad `.kicad_pcb` 导入 |
+| 版本历史 | 🚧 | AI 前自动备份（7 天）+ 撤销 60 步；无按工程历史版本浏览 |
+| 导入 KiCad `.kicad_pcb` | 🚧 | `KiCADImporter.parse` + 首页「导入 KiCad」：解析网表/footprint 焊盘/segment/via/Edge.Cuts/多边形板框；不解析 zone/rule/文字丝印 |
+| 导入 JLCEDA / EasyEDA JSON、Altium | ❌ | 计划：EasyEDA JSON 适配层 |
 | 导入/导出 `.swifteda` | ✅ | 导出面板「工程文件」；导入走「文件」App 分享打开（计划） |
 
 ## 2. 原理图 & PCB 数据模型
 
 | JLCEDA Pro 功能 | 状态 | SwiftEDA 实现 / 差距 |
 | --- | --- | --- |
-| 原理图绘制（元件、导线、网络标签、总线、图框） | ❌ | 0.2.0 不含原理图编辑器；数据模型已预留 `Net`/`Component` 可双向关联 |
-| 原理图 → PCB 同步（变更导入、交叉探测） | ❌ | 依赖原理图模块 |
+| 原理图绘制（元件、导线、网络标签） | 🚧 | `SchematicEditorScreen`：通用矩形符号、点引脚→点引脚导线、网络标签、放置/删除符号、拖动；无总线/图框/自定义符号绘制 |
+| 原理图 → PCB 同步 | ✅ | `SchematicEngine.sync(schematic:into:)`：补建缺失器件、更新焊盘网络、新建网络；原理图界面「同步到 PCB」 |
+| 原理图生成（PCB → 原理图） | 🚧 | `SchematicEngine.generated(from:)` 按 6 列网格摆放符号；不推断已有走线连接（新生成的原理图只有符号与引脚） |
 | 层次化原理图 / 多图纸 | ❌ | — |
 | PCB 图元：器件、焊盘、走线、过孔、网络 | ✅ | `Component` / `Pad` / `Track` / `Via` / `Net` |
-| 覆铜 / 铺铜（Copper Pour / 网格铺铜、挖空、死铜移除） | ❌ | 计划：扫描线填充 + 与异网络避让 + Gerber 输出 |
-| 泪滴（Teardrop） | ❌ | — |
+| 覆铜 / 铺铜（网格、避让） | 🚧 | `CopperPour` + `CopperPourEngine.fillStrokes`（水平扫描线、避开异网络铜箔/禁布区、网格间距/线宽/优先级）；不做孤岛移除/热焊盘/挖空多边形 |
+| 泪滴（Teardrop） | ✅ | `TeardropEngine.generate`，渲染叠加 + Gerber 以 G36/G37 区域输出；开关在检查器「板级工具」 |
 | 丝印（位号、值、自定义文字、图形） | 🚧 | 渲染位号+值+1 脚标记+本体框；不可编辑丝印文字 |
-| 板框任意形状（圆弧、异形、槽孔） | 🚧 | 仅圆角矩形 `BoardShape(width,height,cornerRadius)` |
-| 禁止区域（Keepout / 布线区 / 器件禁放区） | ❌ | 计划：`BoardRuleArea` |
-| 尺寸标注 / 文字注释 | 🚧 | 两点测量（mm/mil/Δx/Δy）；测量结果不持久化 |
+| 板框任意形状 | 🚧 | `BoardShape.outline` 多边形：命中/DRC 板边/渲染/导出/Gerber 全部支持；UI 仅支持矩形铺铜/手动传入多边形，无画板框手柄编辑器 |
+| 禁止区域（Keepout） | ✅ | 工具坞「禁布区」拖矩形 / `KeepoutZone`（noTracks/noVias/noPours，可按铜层）→ DRC `.keepout` + 自动布线避让 + 铺铜避让 |
+| 尺寸标注 / 文字注释 | 🚧 | 两点测量（mm/mil/Δx/Δy）；不持久化 |
 | 自由绘图批注（Pencil） | ✅ | PencilKit 图层 `design.annotationData`，随工程保存 |
-| 差分对 / 等长布线 / 阻抗控制 | ❌ | `DesignRules` 预留 `minTrackWidth` 等；差分对为下一里程碑 |
-| 多层板（4/6/…层）、盲埋孔 | ❌ | 当前 2 层（F.Cu / B.Cu）+ 通孔过孔（PTH） |
-| 层叠管理（Stackup、介质厚度） | ❌ | — |
+| 差分对 / 等长布线 | 🚧 | 工具坞「差分对」：自动识别 `_P/_N`、`+/-`、`_DP/_DM` 候选，沿中心线生成两条等距平行走线并登记；`DifferentialPairEngine.meander` 蛇形等长工具在核心库可用，UI 未接入；无阻抗计算 |
+| 多层板（4/6 层） | 🚧 | `copperLayerCount` 2/4/6；内层 In1–In4 可走线/铺铜/导出 Gerber（F_Cu/B_Cu/In1_Cu…）；盲埋孔未做 |
+| 层叠管理（Stackup、介质厚度、阻抗） | ❌ | — |
 
 ## 3. 布局编辑
 
 | JLCEDA Pro 功能 | 状态 | SwiftEDA 实现 / 差距 |
 | --- | --- | --- |
-| 选择 / 多选 / 框选 | 🚧 | 点选器件、焊盘、走线、过孔；无框选/多选 |
-| 移动（半格吸附、板框约束） | ✅ | 选择工具拖动器件，半格栅格吸附，限制在板框内；走线/过孔不随动 |
-| 旋转 90° | ✅ | 检查器按钮 / 右键菜单 / ⌘R / AI 工具 |
-| 任意角度旋转 / 翻转到底层 | ❌ | 数据支持任意 `rotation`；UI 仅 90° |
-| 删除 + 清理孤立网络 | ✅ | 检查器、Delete 键、右键菜单、AI 工具 |
-| 复制 / 粘贴 / 多重复制 | ❌ | 计划：剪贴板 + 批量阵列 |
-| 对齐 / 分布 | ❌ | — |
+| 选择 / 多选 / 框选 | ✅ | 点选 + 「框选」工具拖框（相交即选）+ 点按加选/取消 + ⌘A 全选 |
+| 移动（半格吸附、板框约束） | ✅ | 选择工具拖动器件，半格栅格吸附，限制在板框内 |
+| 旋转 90° | ✅ | 检查器 / 右键 / ⌘R / AI |
+| 任意角度旋转 / 翻转到底层 | 🚧 | 数据支持任意 `rotation`；UI 仅 90°；多选支持水平/垂直翻转（交换器件位置） |
+| 删除 + 清理孤立网络 | ✅ | 检查器、Delete 键、右键菜单、多选批量删除、AI 工具 |
+| 复制 / 粘贴 / 多重复制 | ✅ | ⌘C/⌘V/⌘D（剪贴板）、横排/竖排 ×3、3×3 阵列（多选检查器）、AI duplicate_components / array_components |
+| 对齐 / 分布 | ✅ | 左/右/顶/底对齐、水平/垂直居中、水平/垂直等距（≥3 个）、水平/垂直翻转；AI arrange_components |
 | 封装库（内置模板） | ✅ | 10 个模板：R/C 0603、LED 0805、SOIC-8、DIP-8、轴向电阻、径向电容、直插 LED、1×4 排针、2P 电源座 |
 | 封装库（在线 / 用户库 / 导入 IPC-7351） | ❌ | 计划：用户封装编辑器 + JSON 导入 |
 | 网络表 / 网络类（Net Class） | 🚧 | 网络按名称自动创建/继承；无 Net Class 规则 |
-| 3D 预览 | ❌ | 计划：SceneKit 简易 3D 板/封装体 |
-| BOM / 装配图交互 | 🚧 | BOM CSV 已可导出；无装配图渲染 |
+| 3D 预览 | 🚧 | SceneKit `Board3DSheet`：1.6mm 板材、走线、焊盘、过孔、器件盒体，可旋转缩放平移；无真实封装 3D 模型/STEP |
+| BOM / 装配图交互 | 🚧 | BOM CSV + CPL CSV 已可导出并打入下单包；无装配图渲染 |
 
 ## 4. 布线
 
 | JLCEDA Pro 功能 | 状态 | SwiftEDA 实现 / 差距 |
 | --- | --- | --- |
-| 交互式走线（45° / 任意角） | ✅ | 走线工具：从焊盘起笔自动继承网络，45°/任意角度，拖拽预览，松手生成 |
+| 交互式走线（45° / 任意角） | ✅ | 走线工具：继承网络、45°/任意角度、拖拽预览、松手生成 |
 | 线宽切换 | ✅ | 检查器多档线宽 + 设计规则 `trackWidth` |
-| 换层 / 自动加过孔 | 🚧 | 过孔工具单独放置；走线中不自动打孔 |
-| 推挤布线（Push & Shove） | ❌ | 计划：局部重路由（参考 OpenRouting / FreeRouting 集成） |
-| 自动布线 | ❌ | `OpenRouting-iOS-Autobuild`（FreeRouting）已克隆参考，计划导出 DSN 调用 |
-| 飞线显示（Ratsnest） | ✅ | 并查集 + Prim MST，可开关（顶栏 / ⌘L / 右键） |
-| 过孔放置（继承网络） | ✅ | 过孔工具 / AI `add_via`；外径/钻孔取规则值 |
-| 差分对 / 长度调节 | ❌ | — |
-| 布线层切换 | ✅ | 检查器 / ⌘B / 右键菜单 / AI `set_active_layer` |
+| 换层 / 自动加过孔 | 🚧 | 过孔工具单独放置 + ⌘B 切层；走线中不自动打孔 |
+| 推挤布线（Push & Shove） | 🚧 | 布线完成后 `PushShoveEngine.shove` 把挡路的不同网络走线垂直推开（简化平移，非完整重路由）；开关在板级工具 |
+| 自动布线 | 🚧 | ① 内置 `Autorouter`（网格 A* 八方向双层 + 过孔换层，避开焊盘/走线/禁布区）✅ 可用；② `DSNExporter`/`SESImporter` 对接 OpenRouting/FreeRouting，未真机联调 |
+| 飞线显示（Ratsnest） | ✅ | 并集 + Prim MST，可开关 |
+| 过孔放置（继承网络） | ✅ | 过孔工具 / AI `add_via` |
+| 差分对 / 长度调节 | 🚧 | 差分对布线 ✅；蛇形等长核心算法有、UI 未接；无等长 DRC |
+| 布线层切换 | ✅ | 检查器 / ⌘B / 右键菜单 / AI `set_active_layer`（支持内层） |
 | 高亮同网络 | ❌ | 选中对象高亮已做；网络级高亮计划中 |
 
 ## 5. 验证（DRC 等）
 
 | JLCEDA Pro 功能 | 状态 | SwiftEDA 实现 / 差距 |
 | --- | --- | --- |
-| DRC：线宽 | ✅ | `DRCEngine` `.trackWidth` |
-| DRC：安全间距（不同网络铜箔） | ✅ | `.clearance` |
+| DRC：线宽 | ✅ | `.trackWidth` |
+| DRC：安全间距 | ✅ | `.clearance` |
 | DRC：孔径 / 焊环 | ✅ | `.drillSize` / `.annularRing` |
-| DRC：板边距离 | ✅ | `.boardEdge` |
-| DRC 结果列表 + 画布标记 | ✅ | 顶栏 / 检查器「DRC」→ `DRCSheet` 列表 + 画布红圈标记 |
+| DRC：板边距离 | ✅ | `.boardEdge`（支持多边形板框 `board.contains(p, margin:)`） |
+| DRC：禁止区域 | ✅ | `.keepout`（走线穿禁布区 / 过孔落禁布区） |
+| DRC 结果列表 + 画布标记 | ✅ | 顶栏 / 检查器「DRC」→ `DRCSheet` + 画布红圈 |
 | DRC 一键定位 | 🚧 | 列表展示位置；点击居中定位计划中 |
 | 自定义 DRC 规则编辑器 | 🚧 | 设计规则可改（检查器 / AI `set_rules`）；无独立规则表 |
-| 可制造性检查（DFM：阻焊桥、拼板、孔到板边） | ❌ | — |
-| 电气规则检查（ERC） | ❌ | 依赖原理图 |
+| 可制造性检查（DFM） | ❌ | — |
+| 电气规则检查（ERC） | 🚧 | `SchematicEngine.runERC`：未连接引脚/单引脚网络/重复位号/缺值/悬空导线/孤立器件；原理图界面 ERC 面板 + 画布标记 + AI `schematic(action=erc)`；无电气规则自定义 |
 
 ## 6. 制造输出
 
 | JLCEDA Pro 功能 | 状态 | SwiftEDA 实现 / 差距 |
 | --- | --- | --- |
-| Gerber（RS-274X）：F.Cu / B.Cu / Edge.Cuts | ✅ | `GerberExporter`（直线、圆形/矩形焊盘、外框线宽），mm 单位 |
+| Gerber（RS-274X） | ✅ | 全部活动铜层（F_Cu/B_Cu/In1_Cu…）+ Edge.Cuts + 铺铜填充线 + 泪滴 G36/G37；mm 单位 |
 | 钻孔文件（Excellon，PTH） | ✅ | `PTH.drl`，公制 |
-| BOM 物料清单 CSV | ✅ | `BOMExporter.csv`：Comment,Designator,Footprint,Quantity，位号自然排序（R1,R2,R10） |
-| 贴片坐标 CPL/POS CSV | ✅ | `PlacementExporter.csv`：Designator,Val,Package,Mid X,Mid Y,Layer,Rotation，y 轴转为板底为原点 |
-| 导出入口 | ✅ | 导出面板（顶栏分享按钮）逐项生成 + 系统分享；AI 工具 `export_gerber/export_bom/export_pick_and_place` |
-| 一键打板 / 下单（嘉立创下单接口） | ❌ | 不调用第三方私有接口；手动把 Gerber/BOM/CPL 发给板厂 |
-| Gerber 预览器 / CAM 编辑器 | ❌ | — |
-| 钻孔表格 / 坐标表（用户可配置格式） | 🚧 | 固定 CSV 列；自定义脚本模板计划中 |
+| BOM 物料清单 CSV | ✅ | `BOMExporter.csv`，位号自然排序 |
+| 贴片坐标 CPL/POS CSV | ✅ | `PlacementExporter.csv`，y 轴翻转为板底原点 |
+| 导出入口 | ✅ | 导出面板逐项生成 + 系统分享；AI `export_gerber/export_bom/export_pick_and_place` |
+| Gerber 预览器 / CAM | 🚧 | `GerberPreviewSheet`：内置 `GerberParser` 读回导出的各层叠层显示 + 图层开关 + 钻孔环；只读预览，不可编辑 |
+| 一键下单资料包 | 🚧 | 导出面板「一键下单资料包」本地打包 Gerber+钻孔+BOM+CPL+下单说明.md；不调用板厂私有下单接口 |
+| 钻孔表格 / 坐标表自定义格式 | 🚧 | 固定 CSV 列 |
 | IPC-2581 / ODB++ | ❌ | — |
 
-## 7. AI 能力（0.2.0 新增）
+## 7. AI 能力
 
 | 能力 | 状态 | 实现 |
 | --- | --- | --- |
-| 用户配置供应商 | ✅ | 设置 → AI 服务：OpenAI 兼容（Chat Completions，含 OneAPI/OpenRouter/DeepSeek 等网关）或 Anthropic Claude（Messages API） |
-| 用户配置 Base URL / 模型 / API Key | ✅ | 每个供应商独立存储（UserDefaults，仅本机），分段选择切换；可一键恢复默认地址 |
-| 对话面板 | ✅ | 顶栏 ✨ → `AIChatView`：用户气泡、助手回复、工具调用轨迹（🔧 名称+参数、↳ 返回摘要）、错误提示、清空对话 |
-| 给 AI 用的 PCB 操作接口 | ✅ | `PCBToolAPI` 27 个工具，与手动操作共用同一套 `EditorViewModel` 路径（自动入撤销栈、自动保存、Toast 反馈） |
-| 「用户能干的 AI 也能」 | ✅（27 项） | 读状态/封装库/器件/选择、放/移/旋/删、走线、过孔、改规则、切层、图层可见性、选中、DRC、飞线、测距、视口、撤销/重做、保存、备份/列表/恢复、导出 Gerber/BOM/CPL |
-| 多轮工具调用循环 | ✅ | 最多 10 轮（`AISession.maxToolRounds`），OpenAI `tool_calls` / Anthropic `tool_use → tool_result` 自动回填 |
-| 每次发消息前自动备份 PCB | ✅ | 设置 → AI 安全与备份：**默认开**；`AIChatViewModel.send()` 先 `prune` 再 `BackupStore.createBackup(reason:"ai")`；备份失败中止发送 |
-| 备份保留 7 天 | ✅ | 默认 7 天（1–60 可调），超期在下次备份时自动删除；设置页可手动清理 / 删除全部 / 查看最近备份 |
-| 一键还原备份（用户手动） | ✅ | AI 工具 `list_backups` + `restore_backup`（恢复前状态入撤销栈）；设置里可查看备份列表（完整手动恢复 UI 计划中） |
-| 流式输出（SSE） | ❌ | 当前为非流式请求（一次返回完整消息）；计划改为 URLSession bytes 流式解析 |
-| 图像输入（截图问 AI） | ❌ | 计划：从画布渲染 PNG 作为多模态输入 |
-| 自动布线 Agent（AI 规划 + OpenRouting 求解） | ❌ | 计划：AI 生成网络表/约束 → FreeRouting 求解 → 回填走线 |
+| 用户配置供应商 | ✅ | OpenAI 兼容（Chat Completions）或 Anthropic Claude（Messages API） |
+| 用户配置 Base URL / 模型 / API Key | ✅ | 每供应商独立存储（UserDefaults，仅本机） |
+| 对话面板 | ✅ | 顶栏 ✨ → `AIChatView`：流式气泡、工具调用轨迹、错误提示、清空对话 |
+| 给 AI 用的 PCB 操作接口 | ✅ | `PCBToolAPI` **42 个工具**，与手动操作共用 `EditorViewModel` 路径（撤销栈、自动保存、Toast） |
+| 「用户能干的 AI 也能」 | ✅（42 项） | 原 27 项 + `auto_route` / `set_layer_count` / `add_teardrops` / `add_copper_pour` / `delete_pour` / `add_keepout` / `add_diff_pair` / `duplicate_components` / `array_components` / `arrange_components` / `schematic`(generate/erc/sync) / `export_dsn` / `import_ses` |
+| 多轮工具调用循环 | ✅ | 最多 10 轮，OpenAI `tool_calls` / Anthropic `tool_use → tool_result` 自动回填 |
+| 流式输出（SSE） | ✅ | `AISession.postSSE` 基于 `URLSession.bytes(for:)`：OpenAI `delta.content`/`delta.tool_calls`；Anthropic `content_block_start/delta(text_delta, input_json_delta)/stop`；`onDelta` 增量刷新气泡 |
+| 图像输入（截图问 AI） | ✅ | 输入栏「附带画布截图」开关（默认开）：`BoardSnapshot.renderPNG(1200×840)` → base64；OpenAI `image_url` data URL / Anthropic `image` base64 |
+| 每次发消息前自动备份 PCB | ✅ | 默认开；`prune` + `createBackup(reason:"ai")`，失败中止发送 |
+| 备份保留 7 天 | ✅ | 默认 7 天（1–60 可调） |
+| 一键还原备份（用户手动） | 🚧 | AI `list_backups` + `restore_backup`；设置里可查看备份列表（完整手动恢复 UI 仍待做） |
+| 自动布线 Agent | 🚧 | AI 可调用 `auto_route`（内置 A*）或 `export_dsn` → 外部 OpenRouting/FreeRouting → `import_ses`；应用内一键全自动编排未做 |
 
 ## 8. 输入与交互（鼠标 / 触控板 / 手指 / Apple Pencil / 键盘）
 
 | 输入方式 | 状态 | 实现 |
 | --- | --- | --- |
-| 手指：全部工具 | ✅ | 单指点按/拖动可用全部工具（选择、拖动、走线、过孔、放置、测量、批注） |
-| 手指：平移 / 缩放 | ✅ | 双指拖动平移、双指捏合以两指中点缩放、空白单指拖动平移 |
-| 手指：批注绘制 | ✅ | 默认允许（`.anyInput`），可在 设置 / 检查器 / 手柄关闭；关闭后仅 Pencil 落笔 |
+| 手指：全部工具 | ✅ | 单指点按/拖动可用全部 10 个工具（选择、框选、走线、差分对、过孔、放置、测量、铺铜、禁布区、批注） |
+| 手指：平移 / 缩放 | ✅ | 双指拖动平移、双指捏合缩放、空白单指拖动平移 |
+| 手指：批注绘制 | ✅ | 默认允许（`.anyInput`），可关；关闭后仅 Pencil 落笔 |
 | 鼠标：左键 | ✅ | 任何工具可用，等同单指 |
-| 鼠标：悬停坐标 | ✅ | `UIHoverGestureRecognizer` 显示落点十字 + mm 坐标 |
-| 鼠标：右键上下文菜单 | ✅ | `UIContextMenuInteraction`：选中 / 旋转 90° / 删除 / 放置过孔 / 放大到此处 / 布线层 / 视图开关 / 适应画布 / 撤销重做 |
-| 鼠标滚轮缩放 | ✅ | `UIPanGestureRecognizer(allowedScrollTypesMask: .all, maxTouches: 0)`：竖直滚动缩放、横向平移 |
-| 触控板：双指滚动 / 捏合 | ✅ | 滚动=缩放/平移；捏合缩放复用 `UIPinchGestureRecognizer` |
-| 硬件键盘快捷键 | ✅ | ⌘Z / ⇧⌘Z / ⌘R / Delete / Esc / ⌘= / ⌘- / ⇧⌘F / ⌘G / ⌘L / ⌘B（`keyCommands` + `becomeFirstResponder`） |
-| Apple Pencil：压感 / 倾斜 / 橡皮 / 颜色 | ✅ | PencilKit 系统工具面板（`PKToolPicker.shared(for:)`） |
-| Apple Pencil：悬停预览 | ✅ | iPadOS 16+ 悬停落点 + 坐标（批注模式下让位给 PencilKit） |
-| Apple Pencil：双击笔杆切换批注 | ✅ | `UIPencilInteraction` `didReceiveTap`（尊重系统「忽略」设置） |
-| Apple Pencil Pro：轻捏快捷面板 | ✅ | iPadOS 17.5+ `didReceiveSqueeze`（`phase == .ended`，尊重系统偏好）：工具、撤销重做、布线层、AI 助手，一触即达 |
-| 工具栏 / 面板 UI | 🚧 | 顶栏、图层面板、检查器、工具坞、Toast、帮助浮层；面板不可拖动/收起 |
+| 鼠标：悬停坐标 | ✅ | 悬停落点十字 + mm 坐标 |
+| 鼠标：右键上下文菜单 | ✅ | 选中 / 旋转 90° / 删除 / 复制 / 粘贴 / 自动布线 / 放置过孔 / 放大 / 布线层（含内层）/ 视图开关 / 适应 / 撤销重做 |
+| 鼠标滚轮缩放 | ✅ | 竖直滚动缩放、横向平移 |
+| 触控板：双指滚动 / 捏合 | ✅ | 滚动=缩放/平移；捏合缩放 |
+| 硬件键盘快捷键 | ✅ | ⌘Z / ⇧⌘Z / ⌘R / Delete / Esc / ⌘= / ⌘- / ⇧⌘F / ⌘G / ⌘L / ⌘B / ⌘C / ⌘V / ⌘D / ⌘A / ⇧⌘E（自动布线） |
+| Apple Pencil：压感 / 倾斜 / 橡皮 / 颜色 | ✅ | PencilKit 系统工具面板 |
+| Apple Pencil：悬停预览 | ✅ | iPadOS 16+ 悬停落点 + 坐标 |
+| Apple Pencil：双击笔杆切换批注 | ✅ | `UIPencilInteraction` `didReceiveTap` |
+| Apple Pencil Pro：轻捏快捷面板 | ✅ | iPadOS 17.5+ `didReceiveSqueeze`：工具（含新工具）/ 撤销重做 / 布线层 / AI 助手 |
+| 工具栏 / 面板 UI | 🚧 | 工具坞改为横向滚动容纳 10 个工具；面板不可拖动/收起 |
 
-## 9. 设置（0.2.0 新增）
+## 9. 设置
 
 | 项 | 状态 | 说明 |
 | --- | --- | --- |
-| AI 服务配置 | ✅ | 供应商、Base URL、模型、API Key（每供应商独立）；配置状态指示 |
+| AI 服务配置 | ✅ | 供应商、Base URL、模型、API Key（每供应商独立） |
 | AI 安全与备份 | ✅ | 自动备份开关（默认开）、保留天数（默认 7）、备份数量、最近备份、清理过期、删除全部 |
 | 编辑器与输入 | ✅ | 批注模式允许手指绘制（默认开） |
 | 入口 | ✅ | 首页右上角齿轮；AI 面板左上角齿轮 |
 
-## 10. 后续里程碑（差距最大的项）
+## 10. 仍存差距 / 后续里程碑
 
-1. **原理图编辑器 + 原理图↔PCB 同步**（最大缺口，决定"一个功能不少"能否成立）
-2. **覆铜/铺铜、泪滴、禁止区域、任意板框、多层板/层叠管理**
-3. **框选/多选、复制粘贴阵列、对齐分布、任意角度/翻转、网络高亮**
-4. **推挤布线 + 自动布线**（集成 OpenRouting / FreeRouting）
-5. **AI 流式输出、截图多模态、AI 自动布线 Agent、备份一键还原 UI**
-6. **导入器（KiCad / EasyEDA JSON）与 3D 预览**
+1. **OpenRouting 真机联调**：`export_dsn` / `import_ses` 按 Specctra 规范实现，但未与 OpenRouting-iOS（FreeRouting 2.0.2 + Qt iOS）实际跑通往返。
+2. **原理图深化**：层次化/多图纸、总线、由已有走线反推原理图连接、自定义符号。
+3. **层叠与阻抗**：介质厚度、阻抗计算、盲埋孔、蛇形等长 UI。
+4. **导入器**：EasyEDA JSON、Altium；KiCad zone/丝印文字解析。
+5. **AI 自动布线 Agent 编排**、备份一键还原 UI、网络级高亮、DRC 点击定位、ES 面板拖动收起。

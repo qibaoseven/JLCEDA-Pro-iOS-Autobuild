@@ -12,7 +12,17 @@
 > git show origin/builds/ios:SwiftEDA-unsigned.ipa > SwiftEDA-unsigned.ipa
 > ```
 
-## 0.2.0 更新（AI 助手 + 输入增强 + 制造导出）
+## 0.3.0 更新（原理图/ERC · 覆铜与多层 · 多选编辑 · Gerber 预览/3D/KiCad · AI 流式+截图 · 自动布线）
+
+- **原理图编辑器 + ERC + 同步**（顶栏「原理图」）：点引脚 → 点另一个引脚连导线、拖符号（2.54mm 吸附）、放置符号模板、放网络标签；「由 PCB 生成」一键映射当前器件为符号；**ERC** 检出未连接引脚 / 单引脚网络 / 重复位号 / 缺值 / 悬空导线 / 孤立器件并在画布上圈出；「同步到 PCB」补建缺失器件、更新焊盘网络。
+- **覆铜 / 泪滴 / 禁止区域 / 任意板框 / 多层板 / 差分对**：工具坞新增「铺铜」（拖矩形区域，可选实心或网格、填充间距、线宽；自动避开异网络铜箔与禁布区）、「禁布区」（拖矩形，DRC + 自动布线 + 铺铜全部避让）、「差分对」（自动识别 `_P/_N`、`+/-`、`_DP/_DM` 候选，沿中心线成对生成等距双线并登记）；检查器「板级工具」可切换 2/4/6 层（In1.Cu–In4.Cu 可走线/铺铜/导出）、泪滴开关、推挤开关。
+- **多选编辑 + 推挤 + 自动布线**：工具坞「框选」拖框多选 + 点按加选；多选检查器支持复制(⌘C)/粘贴(⌘V)/加一份(⌘D)/横竖排×3/3×3 阵列、6 种对齐、水平/垂直等距、水平/垂直翻转、批量删除；走线完成后可选推挤挡路走线；检查器「一键自动布线」运行内置 A*（八方向 + 过孔换层，避开焊盘/走线/禁布区）并报告布通数。
+- **Gerber 预览 / 3D 预览 / KiCad 导入 / 一键下单资料包**：导出面板新增「Gerber 预览」（内置 `GerberParser` 读回各层叠层显示 + 图层开关）、「3D 预览」（SceneKit 板/走线/焊盘/过孔/器件，可旋转）、「一键下单资料包」（Gerber + 钻孔 + BOM + CPL + `下单说明.md` 本地打包分享）；首页新增「导入 KiCad 工程」（选 `.kicad_pcb` 解析器件/焊盘/走线/过孔/板框后直接编辑）。
+- **AI 流式输出 + 画布截图多模态 + 16 个新工具**：OpenAI `stream:true` 与 Anthropic SSE 流式增量刷新气泡；输入栏「附带画布截图」开关（默认开）把当前画布渲染成 PNG 发给视觉模型；`PCBToolAPI` 扩到 **42 个工具**（AI 也能铺铜、加禁布区、加泪滴、差分对、多层、阵列/对齐、原理图/ERC/同步、自动布线、导出 DSN / 导入 SES）。
+- **OpenRouting / 自动布线**：内置 A* 自动布线已可用；同时实现 Specctra **DSN 导出**（`export_dsn`）与 **SES 导入**（`import_ses`）供 OpenRouting（FreeRouting）往返，但**尚未与 OpenRouting-iOS 真机联调**（诚实标注：🚧）。
+- 核心库新增 `BoardFeatures/Schematic/GerberParser/Autorouter/Specctra/KiCADImporter/Design+MultiEdit` 等文件，`swift test` **40 tests, 0 failures**；`formatVersion = 2`（旧工程自动兼容旧格式）。
+
+## 0.2.0 更新（AI 助手 + 输入增强 + 制造导出）· 历史
 
 - **AI 助手**（顶栏 ✨）：设置 → AI 服务 里填 **OpenAI 兼容**（Chat Completions：Base URL / 模型 / API Key，可接 OneAPI、OpenRouter、DeepSeek 等）或 **Anthropic Claude**（Messages API）。AI 通过 `PCBToolAPI` 的 **27 个工具**直接操作当前工程——查看设计、放置/移动/旋转/删除器件、走线、打过孔、改规则、图层、选中、DRC、飞线、测距、视口、撤销重做、保存、备份恢复、导出 Gerber/BOM/CPL——**用户能手动做的，AI 都能做**，且全部走同一套撤销栈/自动保存。
 - **AI 前自动备份**：设置 → AI 安全与备份，**默认开启**；每次给 AI 发消息前先把 PCB 快照存到 `Documents/Backups/`，**默认保留 7 天**（1–60 可调），超期自动清理；可手动清理/删除全部，AI 也能 `backup_now / list_backups / restore_backup`。
@@ -25,9 +35,9 @@
 纯 Swift 编写的 iPad / iPhone 原生 PCB 查看与草图编辑器（SwiftUI + CoreGraphics + PencilKit），
 用作「iOS 上没有嘉立创 EDA 专业版 + Apple Pencil 工作流」这一空白的自研 MVP。
 
-> 状态：**MVP 源码已全部完成**。核心库 `SwiftEDACore` 在 Linux Swift 6.0.3 上真实编译并通过 24 项单元测试；
-> iOS App 层（SwiftUI / UIKit / PencilKit）在 Linux 上仅能做 `swiftc -parse` 语法检查（19 个文件全部通过），
-> **尚未在 Xcode / iOS SDK 下编译过**，首次在 Mac 上打开时可能需要少量类型/API 调整，见「在 Mac 上构建」。
+> 状态：**0.3.0**。核心库 `SwiftEDACore` 在 Linux Swift 6.0.3 上真实编译并通过 **40 项单元测试**；
+> iOS App 层（SwiftUI / UIKit / PencilKit / SceneKit）在 Linux 上仅能做 `swiftc -parse` 语法检查（29 个文件全部通过），
+> 实际 Xcode 编译由 GitHub Actions `macos-latest` 完成（结果与 `.app`/`.ipa` 见 `builds/ios` 分支）。
 
 ---
 
@@ -183,7 +193,8 @@ Linux 上没有 Xcode / iOS SDK，因此 **SwiftUI、UIKit、PencilKit 相关代
 
 ## 六、已知限制（MVP 范围）
 
-- 无原理图与网表导入、无推挤/自动布线、无覆铜、无多选与框选、无自由旋转（仅 90°）。
+- 0.3 已补齐原理图(简化)/ERC/同步、覆铜/泪滴/禁布区/多边形板框/多层(2/4/6 铜层)/差分对(含成对布线)、框选多选/复制粘贴/阵列/对齐分布/翻转、简化推挤、内置 A* 自动布线、Gerber 预览/3D 预览/KiCad 导入/下单资料包、AI 流式+截图+42 工具。
+- 仍存差距：OpenRouting DSN/SES 未真机联调；原理图符号为通用矩形、不反推已有走线连接；铺铜无孤岛移除/热焊盘；无阻抗/层叠介质/盲埋孔；蛇形等长仅核心库有算法、UI 未接；EasyEDA 导入未做；自由旋转/翻转底层 UI 未做；一键下单为本地资料包而非板厂接口。详见 `docs/JLCEDA-PRO-PARITY.md`。
 - Gerber 导出为简化实现：走线按直线段、圆形/矩形焊盘、板框单线输出，**投板前请在专业 CAM 工具复核**；钻孔为公制 Excellon，仅 PTH 文件。
 - 批注笔迹存储在工程 JSON 的 `annotationData`（PKDrawing 归档数据），不参与 DRC 与制造导出。
 - 无 iCloud 同步与云端协作；工程仅保存在本机 `Documents/Projects`。
