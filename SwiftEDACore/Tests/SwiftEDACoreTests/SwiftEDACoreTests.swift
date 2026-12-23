@@ -541,7 +541,7 @@ final class SwiftEDACoreTests: XCTestCase {
         XCTAssertEqual(decoded, d)
 
         let json = String(data: data, encoding: .utf8)!
-        XCTAssertTrue(json.contains("\"formatVersion\" : 1"))
+        XCTAssertTrue(json.contains("\"formatVersion\" : 2"))
         XCTAssertTrue(json.contains("\"name\" : \"NE555 闪烁灯\""))
         XCTAssertTrue(json.contains("2023-11-14T22:13:20Z"))
     }
@@ -550,7 +550,7 @@ final class SwiftEDACoreTests: XCTestCase {
         let json = "{\"name\":\"旧版本工程\"}"
         let d = try DesignCodec.decode(Data(json.utf8))
         XCTAssertEqual(d.name, "旧版本工程")
-        XCTAssertEqual(d.formatVersion, 1)
+        XCTAssertEqual(d.formatVersion, 2)
         XCTAssertEqual(d.board.width, 60)
         XCTAssertTrue(d.components.isEmpty)
         XCTAssertTrue(d.tracks.isEmpty)

@@ -18,6 +18,8 @@ struct RenderState {
     var violations: [DRCViolation] = []
     var grid: Double = 0.5
     var tool: EditorTool = .select
+    var multiSelection: Set<UUID> = []
+    var marqueeRect: Box?
 }
 
 /// 用 Core Graphics 把 PCB 画到当前 UIKit 图形上下文里。
@@ -41,6 +43,26 @@ enum BoardRenderer {
     static let measureColor = UIColor(hex: 0xFFD166)
     static let gridDot = UIColor(white: 1.0, alpha: 0.10)
     static let labelBackground = UIColor(hex: 0x111820, alpha: 0.92)
+    static let inner1 = UIColor(hex: 0x22C55E)
+    static let inner2 = UIColor(hex: 0xF59E0B)
+    static let inner3 = UIColor(hex: 0xA855F7)
+    static let inner4 = UIColor(hex: 0x14B8A6)
+    static let keepoutColor = UIColor(hex: 0xFF6B6B)
+    static let multiColor = UIColor(hex: 0x5EEAD4)
+
+    static func layerColor(_ layer: LayerID) -> UIColor {
+        switch layer {
+        case .topCopper: return topCopper
+        case .inner1: return inner1
+        case .inner2: return inner2
+        case .inner3: return inner3
+        case .inner4: return inner4
+        case .bottomCopper: return bottomCopper
+        case .topSilk: return silk
+        case .bottomSilk: return UIColor(hex: 0x93A4B8)
+        case .boardOutline: return outlineColor
+        }
+    }
 
     // MARK: Entry point
 
@@ -66,16 +88,9 @@ enum BoardRenderer {
         ctx.setFillColor(background.cgColor)
         ctx.fill(bounds)
 
-        // 1. 板材底色
+        // 1. 板材底色（圆角矩形或任意多边形板框）
         let board = design.board
-        let boardRect = CGRect(
-            x: sp(Vec2(0, 0)).x,
-            y: sp(Vec2(0, 0)).y,
-            width: CGFloat(board.width) * scale,
-            height: CGFloat(board.height) * scale
-        )
-        let corner = CGFloat(Swift.min(board.cornerRadius, Swift.min(board.width, board.height) / 2)) * scale
-        let boardPath = UIBezierPath(roundedRect: boardRect, cornerRadius: corner)
+        let boardPath = boardUIPath(board: board, sp: sp, scale: scale)
         ctx.addPath(boardPath.cgPath)
         ctx.setFillColor(substrate.cgColor)
         ctx.fillPath()
@@ -93,10 +108,15 @@ enum BoardRenderer {
             ctx.strokePath()
         }
 
-        // 4. 底层铜箔走线
-        drawTracks(design: design, layer: .bottomCopper, state: state, visibleBox: visibleBox, sp: sp, scale: scale, ctx: ctx)
-        // 5. 顶层铜箔走线
-        drawTracks(design: design, layer: .topCopper, state: state, visibleBox: visibleBox, sp: sp, scale: scale, ctx: ctx)
+        // 4. 铜箔层：自底向上绘制（底层 → 内层 → 顶层），每层含覆铜、泪滴与走线
+        for layer in design.rules.activeCopperLayers.reversed() {
+            drawPours(design: design, layer: layer, state: state, visibleBox: visibleBox, sp: sp, scale: scale, ctx: ctx)
+            drawTeardrops(design: design, layer: layer, state: state, sp: sp, ctx: ctx)
+            drawTracks(design: design, layer: layer, state: state, visibleBox: visibleBox, sp: sp, scale: scale, ctx: ctx)
+        }
+
+        // 5. 禁止区域
+        drawKeepouts(design: design, state: state, sp: sp, scale: scale, ctx: ctx)
 
         // 6. 丝印（器件外框 + 位号/数值）
         if state.visibleLayers.contains(.topSilk) {
@@ -104,7 +124,7 @@ enum BoardRenderer {
         }
 
         // 7. 焊盘与过孔
-        let copperVisible = state.visibleLayers.contains(.topCopper) || state.visibleLayers.contains(.bottomCopper)
+        let copperVisible = design.rules.activeCopperLayers.contains { state.visibleLayers.contains($0) }
         if copperVisible {
             drawPadsAndVias(design: design, state: state, visibleBox: visibleBox, sp: sp, scale: scale, ctx: ctx)
         }
@@ -114,9 +134,15 @@ enum BoardRenderer {
             drawRatsnest(state.airwires, sp: sp, ctx: ctx)
         }
 
-        // 9. 选中高亮
+        // 9. 选中高亮（单选 + 多选）
         if let selection = state.selection {
             drawSelection(selection, design: design, sp: sp, scale: scale, ctx: ctx)
+        }
+        if !state.multiSelection.isEmpty {
+            drawMultiSelection(state.multiSelection, design: design, sp: sp, scale: scale, ctx: ctx)
+        }
+        if let marquee = state.marqueeRect {
+            drawMarquee(marquee, sp: sp, ctx: ctx)
         }
 
         // 10. 走线预览
@@ -201,10 +227,10 @@ enum BoardRenderer {
 
     private static func drawTracks(design: Design, layer: LayerID, state: RenderState, visibleBox: Box, sp: (Vec2) -> CGPoint, scale: CGFloat, ctx: CGContext) {
         guard state.visibleLayers.contains(layer) else { return }
-        let isTop = layer == .topCopper
-        let color = isTop ? topCopper : bottomCopper
+        let color = layerColor(layer)
         // 非活动层稍微降低不透明度，突出当前布线层
-        let alpha: CGFloat = (state.activeLayer == layer || state.tool != .route) ? 1.0 : 0.72
+        let routeLike = state.tool == .route || state.tool == .diffPair
+        let alpha: CGFloat = (state.activeLayer == layer || !routeLike) ? 1.0 : 0.72
 
         ctx.setStrokeColor(color.withAlphaComponent(alpha).cgColor)
         ctx.setLineCap(.round)
@@ -217,6 +243,131 @@ enum BoardRenderer {
             ctx.addLine(to: sp(t.end))
             ctx.strokePath()
         }
+    }
+
+    // MARK: Board path / pours / keepouts / teardrops / marquee
+
+    private static func boardUIPath(board: BoardShape, sp: (Vec2) -> CGPoint, scale: CGFloat) -> UIBezierPath {
+        if board.isCustomOutline {
+            let pts = board.outlinePoints().map(sp)
+            let path = UIBezierPath()
+            if let first = pts.first {
+                path.move(to: first)
+                for q in pts.dropFirst() { path.addLine(to: q) }
+                path.close()
+            }
+            return path
+        }
+        let boardRect = CGRect(
+            x: sp(Vec2(0, 0)).x,
+            y: sp(Vec2(0, 0)).y,
+            width: CGFloat(board.width) * scale,
+            height: CGFloat(board.height) * scale
+        )
+        let corner = CGFloat(Swift.min(board.cornerRadius, Swift.min(board.width, board.height) / 2)) * scale
+        return UIBezierPath(roundedRect: boardRect, cornerRadius: corner)
+    }
+
+    private static func drawPours(design: Design, layer: LayerID, state: RenderState, visibleBox: Box, sp: (Vec2) -> CGPoint, scale: CGFloat, ctx: CGContext) {
+        guard state.visibleLayers.contains(layer), !design.pours.isEmpty else { return }
+        let color = layerColor(layer)
+        // 铺铜轮廓（虚线）
+        for pour in design.pours where pour.layer == layer {
+            let pts = pour.outline.map(sp)
+            guard let first = pts.first else { continue }
+            ctx.saveGState()
+            ctx.setStrokeColor(color.withAlphaComponent(0.55).cgColor)
+            ctx.setLineWidth(1.2)
+            ctx.setLineDash(phase: 0, lengths: [6, 4])
+            ctx.move(to: first)
+            for q in pts.dropFirst() { ctx.addLine(to: q) }
+            ctx.closePath()
+            ctx.strokePath()
+            ctx.restoreGState()
+        }
+        // 填充线（按层统一生成一次）
+        let strokes = CopperPourEngine.allStrokes(design: design).filter { $0.layer == layer }
+        guard !strokes.isEmpty else { return }
+        ctx.saveGState()
+        ctx.setLineCap(.round)
+        ctx.setStrokeColor(color.withAlphaComponent(0.42).cgColor)
+        for st in strokes {
+            guard Box(st.start, st.end).intersects(visibleBox) else { continue }
+            ctx.setLineWidth(Swift.max(CGFloat(st.width) * scale, 1.0))
+            ctx.move(to: sp(st.start))
+            ctx.addLine(to: sp(st.end))
+            ctx.strokePath()
+        }
+        ctx.restoreGState()
+    }
+
+    private static func drawTeardrops(design: Design, layer: LayerID, state: RenderState, sp: (Vec2) -> CGPoint, ctx: CGContext) {
+        guard design.rules.teardropsEnabled, state.visibleLayers.contains(layer) else { return }
+        let tears = TeardropEngine.generate(design).filter { $0.layer == layer }
+        guard !tears.isEmpty else { return }
+        let color = layerColor(layer)
+        ctx.setFillColor(color.withAlphaComponent(0.9).cgColor)
+        for td in tears where td.points.count >= 3 {
+            let pts = td.points.map(sp)
+            ctx.move(to: pts[0])
+            for q in pts.dropFirst() { ctx.addLine(to: q) }
+            ctx.closePath()
+            ctx.fillPath()
+        }
+    }
+
+    private static func drawKeepouts(design: Design, state: RenderState, sp: (Vec2) -> CGPoint, scale: CGFloat, ctx: CGContext) {
+        guard !design.keepouts.isEmpty else { return }
+        for ko in design.keepouts {
+            let pts = ko.outline.map(sp)
+            guard let first = pts.first else { continue }
+            ctx.saveGState()
+            ctx.setFillColor(keepoutColor.withAlphaComponent(0.10).cgColor)
+            ctx.setStrokeColor(keepoutColor.withAlphaComponent(0.9).cgColor)
+            ctx.setLineWidth(1.6)
+            ctx.setLineDash(phase: 0, lengths: [5, 3])
+            ctx.move(to: first)
+            for q in pts.dropFirst() { ctx.addLine(to: q) }
+            ctx.closePath()
+            ctx.drawPath(using: .fillStroke)
+            ctx.restoreGState()
+            if scale >= 6 {
+                let c = sp(ko.centroid)
+                drawLabel("禁布 · \(ko.name)", at: c, textColor: .white, background: keepoutColor.withAlphaComponent(0.85), ctx: ctx)
+            }
+        }
+    }
+
+    private static func drawMultiSelection(_ ids: Set<UUID>, design: Design, sp: (Vec2) -> CGPoint, scale: CGFloat, ctx: CGContext) {
+        ctx.saveGState()
+        ctx.setStrokeColor(multiColor.cgColor)
+        ctx.setLineWidth(2)
+        ctx.setLineDash(phase: 0, lengths: [6, 3])
+        for id in ids {
+            guard let c = design.component(withID: id) else { continue }
+            let bb = c.boundingBox.expanded(by: 0.35)
+            let p0 = sp(Vec2(bb.minX, bb.minY))
+            let p1 = sp(Vec2(bb.maxX, bb.maxY))
+            let rect = CGRect(x: p0.x, y: p0.y, width: p1.x - p0.x, height: p1.y - p0.y)
+            ctx.addPath(UIBezierPath(roundedRect: rect, cornerRadius: 7).cgPath)
+            ctx.setFillColor(multiColor.withAlphaComponent(0.10).cgColor)
+            ctx.drawPath(using: .fillStroke)
+        }
+        ctx.restoreGState()
+    }
+
+    private static func drawMarquee(_ box: Box, sp: (Vec2) -> CGPoint, ctx: CGContext) {
+        let p0 = sp(Vec2(box.minX, box.minY))
+        let p1 = sp(Vec2(box.maxX, box.maxY))
+        let rect = CGRect(x: p0.x, y: p0.y, width: p1.x - p0.x, height: p1.y - p0.y)
+        ctx.saveGState()
+        ctx.setFillColor(multiColor.withAlphaComponent(0.10).cgColor)
+        ctx.setStrokeColor(multiColor.cgColor)
+        ctx.setLineWidth(1.6)
+        ctx.setLineDash(phase: 0, lengths: [5, 4])
+        ctx.addPath(UIBezierPath(rect: rect).cgPath)
+        ctx.drawPath(using: .fillStroke)
+        ctx.restoreGState()
     }
 
     // MARK: Silkscreen
@@ -284,7 +435,7 @@ enum BoardRenderer {
 
     private static func drawPadsAndVias(design: Design, state: RenderState, visibleBox: Box, sp: (Vec2) -> CGPoint, scale: CGFloat, ctx: CGContext) {
         let topVisible = state.visibleLayers.contains(.topCopper)
-        let bottomVisible = state.visibleLayers.contains(.bottomCopper)
+        let bottomVisible = state.visibleLayers.contains(.bottomCopper) || state.visibleLayers.contains(where: { $0.isInnerCopper })
 
         for c in design.components {
             for p in c.pads {

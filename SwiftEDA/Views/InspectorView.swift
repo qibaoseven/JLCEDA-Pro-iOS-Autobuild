@@ -11,28 +11,296 @@ struct InspectorView: View {
     let onOpenDRC: () -> Void
 
     var body: some View {
-        Group {
-            if let content = model.inspectorContent {
-                SelectionCard(content: content) { action in
-                    model.perform(action)
-                }
-            } else {
-                switch model.tool {
-                case .route:
-                    routeCard
-                case .place:
-                    placeCard
-                case .measure:
-                    measureCard
-                case .via:
-                    viaCard
-                case .annotate:
-                    annotateCard
-                case .select:
-                    overviewCard
+        ScrollView(showsIndicators: false) {
+            Group {
+                if !model.multiSelection.isEmpty && model.selection == nil {
+                    multiSelectCard
+                } else if let content = model.inspectorContent {
+                    SelectionCard(content: content) { action in
+                        model.perform(action)
+                    }
+                } else {
+                    switch model.tool {
+                    case .route:
+                        routeCard
+                    case .diffPair:
+                        diffPairCard
+                    case .place:
+                        placeCard
+                    case .measure:
+                        measureCard
+                    case .via:
+                        viaCard
+                    case .pour:
+                        pourCard
+                    case .keepout:
+                        keepoutCard
+                    case .boxSelect:
+                        boxSelectCard
+                    case .annotate:
+                        annotateCard
+                    case .select:
+                        VStack(spacing: 10) {
+                            overviewCard
+                            boardToolsCard
+                        }
+                    }
                 }
             }
         }
+        .scrollBounceBehavior(.basedOnSize)
+    }
+
+    // MARK: - Multi-select card
+
+    private var multiSelectCard: some View {
+        card {
+            cardTitle(icon: "rectangle.dashed", title: "多选器件（\(multiSelectionRefs.count) 个）")
+            Text(multiSelectionRefs.prefix(12).joined(separator: "、") + (multiSelectionRefs.count > 12 ? " …" : ""))
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(Color.edTextSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            smallLabel("复制 / 阵列")
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
+                actionChip("复制 ⌘C", "doc.on.doc") { model.copySelection() }
+                actionChip("粘贴 ⌘V", "doc.on.clipboard") { model.pasteClipboard() }
+                actionChip("加一份 ⌘D", "plus.square.on.square") { model.duplicateSelection() }
+                actionChip("横排 ×3", "square.grid.3x1.below.line.grid.1x2") { model.arraySelection(columns: 3, rows: 1, dx: 10, dy: 10) }
+                actionChip("竖排 ×3", "square.grid.1x2.below.line.grid.1x2") { model.arraySelection(columns: 1, rows: 3, dx: 10, dy: 10) }
+                actionChip("3×3 阵列", "square.grid.3x3") { model.arraySelection(columns: 3, rows: 3, dx: 12, dy: 12) }
+            }
+
+            smallLabel("对齐")
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 78), spacing: 6)], alignment: .leading, spacing: 6) {
+                ForEach(AlignMode.allCases, id: \.self) { mode in
+                    ChoiceChip(title: mode.title, isSelected: false) { model.alignSelection(mode) }
+                }
+            }
+
+            smallLabel("等距分布 / 翻转")
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
+                actionChip("水平等距", "arrow.left.and.right") { model.distributeSelection(.horizontal) }
+                actionChip("垂直等距", "arrow.up.and.down") { model.distributeSelection(.vertical) }
+                actionChip("水平翻转", "arrow.left.arrow.right") { model.flipSelection(horizontal: true) }
+                actionChip("垂直翻转", "arrow.up.arrow.down") { model.flipSelection(horizontal: false) }
+            }
+
+            Divider().overlay(Color.white.opacity(0.08))
+            actionChip("删除所选", "trash") { model.deleteSelection() }
+            actionChip("取消选择", "xmark") { model.clearSelection() }
+            hint("阵列间距固定为 10 mm / 12 mm；拖动选框可重新框选，点按器件可加选/取消。")
+        }
+    }
+
+    private var multiSelectionRefs: [String] {
+        model.design.components.filter { model.multiSelection.contains($0.id) }.map { $0.reference }
+    }
+
+    // MARK: - Box select
+
+    private var boxSelectCard: some View {
+        card {
+            cardTitle(icon: "rectangle.dashed", title: "框选多选")
+            bullet("在画布上拖出选框：包围盒与选框相交的器件全部选中")
+            bullet("点按某个器件：加选 / 取消选中")
+            bullet("快捷键：⌘A 全选器件 · ⌘C 复制 · ⌘V 粘贴 · ⌘D 复制一份 · Delete 删除")
+            actionChip("全选器件 ⌘A", "rectangle.dashed.and.paperclip") { model.selectAllComponents() }
+            hint("选中后右侧会显示批量操作：复制、阵列、对齐、等距分布、翻转、删除。")
+        }
+    }
+
+    // MARK: - Diff pair
+
+    private var diffPairCard: some View {
+        card {
+            cardTitle(icon: "arrow.left.arrow.right", title: "差分对布线")
+            let candidates = model.diffPairCandidates
+            if candidates.isEmpty {
+                Text("没有自动识别到差分网络（命名如 USB_P / USB_N、D+ / D-）")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Color.edTextSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                smallLabel("自动识别的候选（点按选用）")
+                ForEach(candidates) { pair in
+                    let selected = model.diffPairNetA == pair.netA.id && model.diffPairNetB == pair.netB.id
+                    ChoiceChip(title: "\(pair.netA.name) ↔ \(pair.netB.name)", isSelected: selected) {
+                        model.diffPairNetA = pair.netA.id
+                        model.diffPairNetB = pair.netB.id
+                        model.showToast("差分对：\(pair.netA.name) ↔ \(pair.netB.name)")
+                    }
+                }
+            }
+
+            smallLabel("手动选择")
+            HStack(spacing: 6) {
+                netMenu(title: "正端: " + netName(model.diffPairNetA)) { id in model.diffPairNetA = id }
+                netMenu(title: "负端: " + netName(model.diffPairNetB)) { id in model.diffPairNetB = id }
+            }
+
+            if let a = model.diffPairNetA, let b = model.diffPairNetB {
+                Text("当前：\(model.design.netName(for: a)) ↔ \(model.design.netName(for: b)) · 线宽 \(model.routeWidth.fixed(2)) · 间距 \(model.design.rules.clearance.fixed(2)) mm")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(Color.edTextPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 6) {
+                    actionChip("仅登记差分对", "list.bullet.rectangle") {
+                        model.registerDifferentialPair(netA: a, netB: b, width: model.routeWidth, gap: model.design.rules.clearance, layer: model.activeLayer.isCopper ? model.activeLayer : .topCopper)
+                    }
+                }
+            } else {
+                hint("请先选择两条网络。")
+            }
+            if !model.design.diffPairs.isEmpty {
+                smallLabel("已登记差分对")
+                ForEach(model.design.diffPairs) { dp in
+                    infoRow(dp.name, "\(dp.width.fixed(2))/\(dp.gap.fixed(2)) mm · \(dp.layer.shortName)")
+                }
+            }
+            hint("选择网络后，在画布上从起始焊盘按住拖动一条中心线，松手即生成等距双线；拐角自动斜接，间距取设计规则 clearance。")
+        }
+    }
+
+    private func netName(_ id: UUID?) -> String {
+        guard let id else { return "未选" }
+        return model.design.netName(for: id)
+    }
+
+    private func netMenu(title: String, onPick: @escaping (UUID) -> Void) -> some View {
+        Menu {
+            ForEach(model.design.nets) { net in
+                Button(net.name) { onPick(net.id) }
+            }
+        } label: {
+            Text(title)
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(Color.edTextPrimary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .frame(maxWidth: .infinity)
+                .frame(height: 30)
+                .background(Capsule().fill(Color.white.opacity(0.08)))
+        }
+    }
+
+    // MARK: - Pour / Keepout
+
+    private var pourCard: some View {
+        card {
+            cardTitle(icon: "square.dashed.inset.filled", title: "铺铜")
+            infoRow("铺铜网络", model.design.net(withName: "GND") != nil ? "GND" : "自动新建 GND")
+            infoRow("所在层", model.activeLayer.isCopper ? "\(model.activeLayer.displayName)（\(model.activeLayer.shortName)）" : "顶层 F.Cu")
+            infoRow("填充线宽", "\(max(model.routeWidth, 0.25).fixed(2)) mm")
+            smallLabel("填充间距")
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 56), spacing: 6)], alignment: .leading, spacing: 6) {
+                ForEach([0.0, 0.5, 0.8, 1.2], id: \.self) { sp in
+                    ChoiceChip(title: sp == 0 ? "实心" : sp.fixed(1), isSelected: abs(model.pourHatchSpacing - sp) < 1e-6) {
+                        model.pourHatchSpacing = sp
+                    }
+                }
+            }
+            infoRow("已有铺铜", "\(model.design.pours.count) 块")
+            if !model.design.pours.isEmpty {
+                actionChip("清除全部铺铜", "trash") {
+                    model.applyDesignChange("已清除全部铺铜") { $0.pours.removeAll() }
+                }
+            }
+            hint("在画布上拖出矩形区域即可铺铜：填充线自动裁剪到区域内，并避开不同网络的焊盘 / 过孔 / 走线与禁布区。")
+        }
+    }
+
+    private var keepoutCard: some View {
+        card {
+            cardTitle(icon: "nosign", title: "禁止区域（Keepout）")
+            bullet("区域内禁止走线、过孔与铺铜")
+            bullet("DRC 会检查走线 / 过孔是否违规进入禁布区")
+            bullet("自动布线（A*）也会避开禁布区")
+            infoRow("已有禁布区", "\(model.design.keepouts.count) 个")
+            if !model.design.keepouts.isEmpty {
+                actionChip("清除全部禁布区", "trash") {
+                    model.applyDesignChange("已清除全部禁止区域") { $0.keepouts.removeAll() }
+                }
+            }
+            hint("在画布上拖出矩形区域即可放置禁止区域。")
+        }
+    }
+
+    // MARK: - Board tools card（选择工具下显示）
+
+    private var boardToolsCard: some View {
+        card {
+            cardTitle(icon: "wrench.and.screwdriver", title: "板级工具")
+
+            smallLabel("铜层数（多层板）")
+            HStack(spacing: 6) {
+                ForEach([2, 4, 6], id: \.self) { n in
+                    ChoiceChip(title: "\(n) 层", isSelected: model.design.rules.copperLayerCount == n) {
+                        model.setCopperLayerCount(n)
+                    }
+                }
+            }
+
+            smallLabel("布线增强")
+            HStack(spacing: 6) {
+                ChoiceChip(title: "泪滴 \(model.design.rules.teardropsEnabled ? "开" : "关")", isSelected: model.design.rules.teardropsEnabled) {
+                    model.setTeardrops(!model.design.rules.teardropsEnabled)
+                }
+                ChoiceChip(title: "推挤 \(model.design.rules.pushShoveEnabled ? "开" : "关")", isSelected: model.design.rules.pushShoveEnabled) {
+                    model.setPushShove(!model.design.rules.pushShoveEnabled)
+                }
+            }
+
+            smallLabel("自动布线（内置 A* + OpenRouting DSN/SES）")
+            Button {
+                model.runAutoroute()
+            } label: {
+                HStack(spacing: 6) {
+                    if model.isAutorouting {
+                        ProgressView().controlSize(.small).tint(Color.edAccentDark)
+                    } else {
+                        Image(systemName: "wand.and.stars").font(.system(size: 12, weight: .semibold))
+                    }
+                    Text(model.isAutorouting ? "自动布线中…" : "一键自动布线（未布通飞线）")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
+                .foregroundStyle(Color.edAccentDark)
+                .frame(maxWidth: .infinity)
+                .frame(height: 36)
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.edAccent))
+            }
+            .buttonStyle(.plain)
+            .disabled(model.isAutorouting)
+            if let report = model.lastAutorouteReport {
+                Text(report)
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color.edTextSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Divider().overlay(Color.white.opacity(0.08))
+            statusRow(icon: "square.dashed.inset.filled", tint: Color.edAccent, title: "铺铜", value: "\(model.design.pours.count) 块")
+            statusRow(icon: "nosign", tint: Color.edDanger, title: "禁布区", value: "\(model.design.keepouts.count) 个")
+            statusRow(icon: "arrow.left.arrow.right", tint: Color.edWarning, title: "差分对", value: "\(model.design.diffPairs.count) 对")
+            statusRow(icon: "point.3.connected.trianglepath.dotted", tint: Color.edSuccess, title: "原理图", value: model.design.schematic.map { "\($0.symbols.count) 个符号" } ?? "未生成")
+            hint("原理图在顶栏「原理图」按钮打开；导出面板可预览 Gerber / 3D 并一键生成下单资料包。")
+        }
+    }
+
+    private func actionChip(_ title: String, _ icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: icon).font(.system(size: 11, weight: .semibold))
+                Text(title).font(.system(size: 12, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.75)
+            }
+            .foregroundStyle(Color.edTextPrimary)
+            .frame(maxWidth: .infinity)
+            .frame(height: 32)
+            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.white.opacity(0.07)))
+        }
+        .buttonStyle(.plain)
     }
 
     // MARK: - Route options

@@ -8,12 +8,15 @@ struct ToolDockView: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            HStack(spacing: 4) {
-                ForEach(EditorTool.allCases) { tool in
-                    toolButton(tool)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 3) {
+                    ForEach(EditorTool.allCases) { tool in
+                        toolButton(tool)
+                    }
                 }
+                .padding(6)
             }
-            .padding(6)
+            .frame(maxWidth: 760)
             .glassPanel(cornerRadius: 26)
 
             Text(model.tool.hint)
@@ -43,10 +46,11 @@ struct ToolDockView: View {
                 Image(systemName: tool.icon)
                     .font(.system(size: 15, weight: .semibold))
                 Text(tool.title)
-                    .font(.system(size: 13.5, weight: .semibold))
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .lineLimit(1)
             }
             .foregroundStyle(active ? Color.edAccentDark : Color.edTextPrimary)
-            .padding(.horizontal, 15)
+            .padding(.horizontal, 11)
             .frame(height: 42)
             .background(
                 Capsule(style: .continuous)

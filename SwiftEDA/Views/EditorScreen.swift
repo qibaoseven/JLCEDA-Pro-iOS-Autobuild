@@ -13,6 +13,7 @@ struct EditorScreen: View {
     @State private var showExportSheet = false
     @State private var showHelp = false
     @State private var showAIChat = false
+    @State private var showSchematic = false
 
     init(design: Design, url: URL) {
         _model = StateObject(wrappedValue: EditorViewModel(design: design, url: url))
@@ -44,6 +45,10 @@ struct EditorScreen: View {
                     onShowAI: {
                         model.showQuickPalette = false
                         showAIChat = true
+                    },
+                    onShowSchematic: {
+                        model.showQuickPalette = false
+                        showSchematic = true
                     }
                 )
                 Spacer()
@@ -148,6 +153,9 @@ struct EditorScreen: View {
         }
         .sheet(isPresented: $showAIChat) {
             AIChatView(model: model)
+        }
+        .sheet(isPresented: $showSchematic) {
+            SchematicEditorScreen(model: model)
         }
     }
 
@@ -294,6 +302,16 @@ struct EditorScreen: View {
                     "轻捏（Pencil Pro，iPadOS 17.5+）：呼出 / 收起「Pencil 快捷面板」——工具、撤销重做、布线层、AI 助手一触即达",
                     "「批注」工具下由系统工具面板提供钢笔 / 荧光笔 / 铅笔 / 橡皮 / 颜色，支持压感与倾斜",
                     "批注默认可手指书写（完整功能）；关闭「允许手指绘制」后仅 Pencil 能落笔，手指可单指平移、双指缩放"
+                ])
+
+                helpSection(title: "0.3 新工具", items: [
+                    "框选：拖出选框多选器件；检查器里可复制 / 粘贴 / 阵列 / 对齐 / 等距分布 / 翻转",
+                    "差分对：右侧选择或自动识别的差分网络，从焊盘拖出中心线，自动生成等距双线",
+                    "铺铜：拖出矩形区域自动生成同网络铺铜（避开其它网络焊盘 / 过孔 / 走线与禁布区）",
+                    "禁布区：拖出矩形禁止走线 / 过孔 / 铺铜，DRC 会检查违规",
+                    "顶栏「原理图」：自动由当前 PCB 生成原理图，点引脚连导线、ERC 检查、同步回 PCB",
+                    "顶栏 ✨ AI 助手：支持流式输出、附带画布截图、自动布线、铺铜、泪滴、差分对、多选编辑等新工具",
+                    "导出面板：Gerber 预览、3D 预览、一键下单资料包、多个内层/铺铜/泪滴导出"
                 ])
 
                 helpSection(title: "工具", items: [

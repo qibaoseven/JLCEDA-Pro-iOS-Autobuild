@@ -44,6 +44,8 @@ final class BoardCanvasUIView: UIView, UIGestureRecognizerDelegate, UIPencilInte
         case routing(start: Vec2)
         case measuring
         case tap
+        case marquee(startLocation: CGPoint, hit: DesignHit?)
+        case region(isPour: Bool)
     }
 
     private var interaction: Interaction = .none
@@ -115,10 +117,21 @@ final class BoardCanvasUIView: UIView, UIGestureRecognizerDelegate, UIPencilInte
             UIKeyCommand(title: "适应画布", action: #selector(keyFit), input: "f", modifierFlags: [.command, .shift]),
             UIKeyCommand(title: "显示/隐藏栅格", action: #selector(keyGrid), input: "g", modifierFlags: .command),
             UIKeyCommand(title: "显示/隐藏飞线", action: #selector(keyRatsnest), input: "l", modifierFlags: .command),
-            UIKeyCommand(title: "切换顶层/底层", action: #selector(keyFlipLayer), input: "b", modifierFlags: .command)
+            UIKeyCommand(title: "切换顶层/底层", action: #selector(keyFlipLayer), input: "b", modifierFlags: .command),
+            UIKeyCommand(title: "复制所选", action: #selector(keyCopy), input: "c", modifierFlags: .command),
+            UIKeyCommand(title: "粘贴器件", action: #selector(keyPaste), input: "v", modifierFlags: .command),
+            UIKeyCommand(title: "直接复制一份", action: #selector(keyDuplicate), input: "d", modifierFlags: .command),
+            UIKeyCommand(title: "全选器件", action: #selector(keySelectAll), input: "a", modifierFlags: .command),
+            UIKeyCommand(title: "自动布线", action: #selector(keyAutoroute), input: "e", modifierFlags: [.command, .shift])
         ]
         return list
     }
+
+    @objc private func keyCopy() { model?.copySelection() }
+    @objc private func keyPaste() { model?.pasteClipboard() }
+    @objc private func keyDuplicate() { model?.duplicateSelection() }
+    @objc private func keySelectAll() { model?.selectAllComponents() }
+    @objc private func keyAutoroute() { model?.runAutoroute() }
 
     @objc private func keyUndo() { model?.undo() }
     @objc private func keyRedo() { model?.redo() }
@@ -186,7 +199,9 @@ final class BoardCanvasUIView: UIView, UIGestureRecognizerDelegate, UIPencilInte
             airwires: showRatsnest ? model.airwires : [],
             violations: showDRC ? model.drcViolations : [],
             grid: model.design.rules.grid,
-            tool: model.tool
+            tool: model.tool,
+            multiSelection: model.multiSelection,
+            marqueeRect: model.marqueeRect
         )
         BoardRenderer.draw(design: model.design, viewport: model.viewport, viewSize: currentViewSize, state: state, in: ctx)
     }
@@ -214,7 +229,12 @@ final class BoardCanvasUIView: UIView, UIGestureRecognizerDelegate, UIPencilInte
             let componentID = hit.flatMap { model.componentID(for: $0) }
             interaction = .select(hit: hit, startLocation: location, componentID: componentID, didStartDrag: false, lastPanLocation: location)
 
-        case .route:
+        case .boxSelect:
+            let hit = model.hit(at: world)
+            model.beginMarquee(at: world)
+            interaction = .marquee(startLocation: location, hit: hit)
+
+        case .route, .diffPair:
             let start: Vec2
             let netID: UUID?
             if let padHit = model.design.padHit(at: world, tolerance: model.hitTolerance(points: 14)) {
@@ -230,6 +250,11 @@ final class BoardCanvasUIView: UIView, UIGestureRecognizerDelegate, UIPencilInte
         case .measure:
             model.beginMeasure(at: world)
             interaction = .measuring
+
+        case .pour, .keepout:
+            let snapped = grid > 0 ? world.snapped(grid: grid) : world
+            model.beginRegion(at: snapped)
+            interaction = .region(isPour: model.tool == .pour)
 
         case .via, .place, .annotate:
             interaction = .tap
@@ -287,6 +312,14 @@ final class BoardCanvasUIView: UIView, UIGestureRecognizerDelegate, UIPencilInte
         case .measuring:
             model.updateMeasure(to: world)
 
+        case .marquee:
+            model.updateMarquee(to: world)
+
+        case .region:
+            let grid = model.design.rules.grid
+            let snapped = grid > 0 ? world.snapped(grid: grid) : world
+            model.updateRegion(to: snapped)
+
         case .tap, .none:
             break
         }
@@ -314,6 +347,22 @@ final class BoardCanvasUIView: UIView, UIGestureRecognizerDelegate, UIPencilInte
         case .measuring:
             model.updateMeasure(to: world)
             model.finishMeasure()
+
+        case .marquee(let startLocation, let hit):
+            let dist = hypot(location.x - startLocation.x, location.y - startLocation.y)
+            if dist < 6 {
+                model.cancelMarquee()
+                model.tapSelect(hit)
+            } else {
+                model.updateMarquee(to: world)
+                model.endMarquee()
+            }
+
+        case .region(let isPour):
+            let grid = model.design.rules.grid
+            let snapped = grid > 0 ? world.snapped(grid: grid) : world
+            model.updateRegion(to: snapped)
+            model.finishRegion(asPour: isPour)
 
         case .tap:
             switch model.tool {
@@ -347,6 +396,8 @@ final class BoardCanvasUIView: UIView, UIGestureRecognizerDelegate, UIPencilInte
             model.cancelRoute()
         case .measuring:
             model.cancelMeasure()
+        case .marquee, .region:
+            model.cancelMarquee()
         default:
             break
         }
@@ -484,14 +535,11 @@ final class BoardCanvasUIView: UIView, UIGestureRecognizerDelegate, UIPencilInte
             }
         })
 
-        let layerMenu = UIMenu(title: "布线层", image: UIImage(systemName: "square.2.layers.3d"), children: [
-            UIAction(title: "顶层 F.Cu", state: model.activeLayer == .topCopper ? .on : .off) { _ in
-                Task { @MainActor in model.activeLayer = .topCopper }
-            },
-            UIAction(title: "底层 B.Cu", state: model.activeLayer == .bottomCopper ? .on : .off) { _ in
-                Task { @MainActor in model.activeLayer = .bottomCopper }
+        let layerMenu = UIMenu(title: "布线层", image: UIImage(systemName: "square.2.layers.3d"), children: model.design.rules.activeCopperLayers.map { layer in
+            UIAction(title: layer.displayName + " " + layer.shortName, state: model.activeLayer == layer ? .on : .off) { _ in
+                Task { @MainActor in model.activeLayer = layer }
             }
-        ])
+        })
 
         let viewMenu = UIMenu(title: "视图", image: UIImage(systemName: "eye"), children: [
             UIAction(title: "栅格", state: model.showGrid ? .on : .off) { _ in
@@ -514,6 +562,15 @@ final class BoardCanvasUIView: UIView, UIGestureRecognizerDelegate, UIPencilInte
             },
             UIAction(title: "重做", image: UIImage(systemName: "arrow.uturn.forward"), attributes: model.canRedo ? [] : .disabled) { _ in
                 Task { @MainActor in model.redo() }
+            },
+            UIAction(title: "复制所选", image: UIImage(systemName: "doc.on.doc")) { _ in
+                Task { @MainActor in model.copySelection() }
+            },
+            UIAction(title: "粘贴", image: UIImage(systemName: "doc.on.clipboard")) { _ in
+                Task { @MainActor in model.pasteClipboard() }
+            },
+            UIAction(title: "自动布线", image: UIImage(systemName: "wand.and.stars")) { _ in
+                Task { @MainActor in model.runAutoroute() }
             }
         ])
 

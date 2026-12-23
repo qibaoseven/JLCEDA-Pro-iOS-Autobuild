@@ -239,6 +239,111 @@ public enum Geometry {
         return best
     }
 
+    // MARK: - 多边形辅助
+
+    /// 多边形边列表（首尾相连，不重复首点）。
+    public static func polygonEdges(_ poly: [Vec2]) -> [(Vec2, Vec2)] {
+        guard poly.count >= 2 else { return [] }
+        var edges: [(Vec2, Vec2)] = []
+        for i in 0..<poly.count {
+            edges.append((poly[i], poly[(i + 1) % poly.count]))
+        }
+        return edges
+    }
+
+    /// 射线法判断点是否在多边形内部（边界结果不确定，配合 pointOnPolygonBoundary 使用）。
+    public static func pointInPolygon(_ p: Vec2, _ poly: [Vec2]) -> Bool {
+        guard poly.count >= 3 else { return false }
+        var inside = false
+        var j = poly.count - 1
+        for i in 0..<poly.count {
+            let a = poly[i]
+            let b = poly[j]
+            if (a.y > p.y) != (b.y > p.y) {
+                let x = (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x
+                if p.x < x { inside.toggle() }
+            }
+            j = i
+        }
+        return inside
+    }
+
+    public static func pointOnPolygonBoundary(_ p: Vec2, _ poly: [Vec2], tolerance: Double = 1e-7) -> Bool {
+        for (a, b) in polygonEdges(poly) where pointSegmentDistance(p, a, b).distance <= tolerance {
+            return true
+        }
+        return false
+    }
+
+    /// 点到多边形边界的最短距离（点在内部时仍为正）。
+    public static func polygonBoundaryDistance(_ p: Vec2, _ poly: [Vec2]) -> Double {
+        var best = Double.greatestFiniteMagnitude
+        for (a, b) in polygonEdges(poly) {
+            best = min(best, pointSegmentDistance(p, a, b).distance)
+        }
+        return best == Double.greatestFiniteMagnitude ? 0 : best
+    }
+
+    /// 多边形面积（mm²，鞋带公式取绝对值）。
+    public static func polygonArea(_ poly: [Vec2]) -> Double {
+        guard poly.count >= 3 else { return 0 }
+        var sum = 0.0
+        for i in 0..<poly.count {
+            let a = poly[i]
+            let b = poly[(i + 1) % poly.count]
+            sum += a.x * b.y - b.x * a.y
+        }
+        return abs(sum) / 2
+    }
+
+    /// 多边形质心（面积加权；退化时返回顶点平均）。
+    public static func polygonCentroid(_ poly: [Vec2]) -> Vec2 {
+        guard !poly.isEmpty else { return .zero }
+        var a2 = 0.0, cx = 0.0, cy = 0.0
+        for i in 0..<poly.count {
+            let p = poly[i]
+            let q = poly[(i + 1) % poly.count]
+            let cross = p.x * q.y - q.x * p.y
+            a2 += cross
+            cx += (p.x + q.x) * cross
+            cy += (p.y + q.y) * cross
+        }
+        if abs(a2) < 1e-12 {
+            let sx = poly.reduce(0) { $0 + $1.x }
+            let sy = poly.reduce(0) { $0 + $1.y }
+            return Vec2(sx / Double(poly.count), sy / Double(poly.count))
+        }
+        return Vec2(cx / (3 * a2), cy / (3 * a2))
+    }
+
+    /// 点是否在多边形内或边界上。
+    public static func polygonContains(_ p: Vec2, _ poly: [Vec2]) -> Bool {
+        pointInPolygon(p, poly) || pointOnPolygonBoundary(p, poly)
+    }
+
+    /// 线段是否与多边形区域相交（端点在内、穿过边界、或完全在内部均算）。
+    public static func segmentIntersectsPolygon(_ a: Vec2, _ b: Vec2, _ poly: [Vec2]) -> Bool {
+        guard poly.count >= 3 else { return false }
+        if polygonContains(a, poly) || polygonContains(b, poly) { return true }
+        for (e1, e2) in polygonEdges(poly) where segmentsIntersect(a, b, e1, e2) {
+            return true
+        }
+        return false
+    }
+
+    /// 线段端点都在多边形内（用于检查整条线段是否在区域内，边界相交也算进入区域）。
+    public static func segmentInsidePolygon(_ a: Vec2, _ b: Vec2, _ poly: [Vec2]) -> Bool {
+        guard poly.count >= 3 else { return false }
+        guard polygonContains(a, poly) && polygonContains(b, poly) else { return false }
+        // 若线段两端都在内部，但多边形是凹的且线段穿出，再检查与边界的交点是否非端点接触
+        for (e1, e2) in polygonEdges(poly) {
+            if let hit = segmentIntersection(a, b, e1, e2) {
+                if hit.distance(to: a) > 1e-6 && hit.distance(to: b) > 1e-6 { return false }
+            }
+        }
+        return true
+    }
+
     /// 两个轴对齐矩形的最近距离（重叠为 0）。
     public static func boxBoxDistance(_ a: Box, _ b: Box) -> Double {
         let dx = max(a.minX - b.maxX, b.minX - a.maxX, 0)

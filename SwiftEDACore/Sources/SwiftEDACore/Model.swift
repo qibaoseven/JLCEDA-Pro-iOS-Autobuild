@@ -6,16 +6,43 @@ import Foundation
 public enum LayerID: String, Codable, CaseIterable, Sendable {
     case boardOutline = "Edge.Cuts"
     case topCopper = "F.Cu"
+    case inner1 = "In1.Cu"
+    case inner2 = "In2.Cu"
+    case inner3 = "In3.Cu"
+    case inner4 = "In4.Cu"
     case bottomCopper = "B.Cu"
     case topSilk = "F.Silkscreen"
     case bottomSilk = "B.Silkscreen"
 
-    public var isCopper: Bool { self == .topCopper || self == .bottomCopper }
+    public var isCopper: Bool {
+        switch self {
+        case .topCopper, .bottomCopper, .inner1, .inner2, .inner3, .inner4: return true
+        default: return false
+        }
+    }
+
+    /// 是否为内层铜箔。
+    public var isInnerCopper: Bool {
+        switch self {
+        case .inner1, .inner2, .inner3, .inner4: return true
+        default: return false
+        }
+    }
+
+    /// 铜层从顶到底的固定顺序。
+    public static let copperLayers: [LayerID] = [.topCopper, .inner1, .inner2, .inner3, .inner4, .bottomCopper]
+
+    /// 铜层序号（F.Cu = 1）。
+    public var copperIndex: Int? { LayerID.copperLayers.firstIndex(of: self).map { $0 + 1 } }
 
     /// 中文名称（用于图层管理面板）。
     public var displayName: String {
         switch self {
         case .topCopper: return "顶层铜箔"
+        case .inner1: return "内层1 铜箔"
+        case .inner2: return "内层2 铜箔"
+        case .inner3: return "内层3 铜箔"
+        case .inner4: return "内层4 铜箔"
         case .bottomCopper: return "底层铜箔"
         case .topSilk: return "顶层丝印"
         case .bottomSilk: return "底层丝印"
@@ -26,6 +53,10 @@ public enum LayerID: String, Codable, CaseIterable, Sendable {
     public var shortName: String {
         switch self {
         case .topCopper: return "F.Cu"
+        case .inner1: return "In1.Cu"
+        case .inner2: return "In2.Cu"
+        case .inner3: return "In3.Cu"
+        case .inner4: return "In4.Cu"
         case .bottomCopper: return "B.Cu"
         case .topSilk: return "F.Silks"
         case .bottomSilk: return "B.Silks"
@@ -83,7 +114,7 @@ public struct Pad: Identifiable, Codable, Equatable, Sendable {
 
     /// 焊盘出现在哪些铜层上。
     public func copperLayers() -> [LayerID] {
-        isThroughHole ? [.topCopper, .bottomCopper] : [.topCopper]
+        isThroughHole ? LayerID.copperLayers : [.topCopper]
     }
 
     public func sits(on layer: LayerID) -> Bool {
@@ -261,22 +292,50 @@ public struct Net: Identifiable, Codable, Equatable, Sendable {
 
 // MARK: - Board shape
 
-/// 板框：圆角矩形（MVP 仅支持矩形板）。
+/// 板框：圆角矩形，或任意多边形轮廓（`outline` 非空时优先使用多边形）。
 public struct BoardShape: Codable, Equatable, Sendable {
     public var width: Double
     public var height: Double
     public var cornerRadius: Double
+    /// 任意板框轮廓（顺时针或逆时针折线，mm，首尾不重复）。为 nil 表示圆角矩形。
+    public var outline: [Vec2]?
 
-    public init(width: Double = 60, height: Double = 40, cornerRadius: Double = 2) {
+    public init(width: Double = 60, height: Double = 40, cornerRadius: Double = 2, outline: [Vec2]? = nil) {
         self.width = width
         self.height = height
         self.cornerRadius = cornerRadius
+        self.outline = outline
     }
 
-    public var box: Box { Box(minX: 0, minY: 0, maxX: width, maxY: height) }
+    enum CodingKeys: String, CodingKey { case width, height, cornerRadius, outline }
 
-    /// 圆角矩形轮廓的近似折线（顺时针，首尾不重复）。
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        width = try c.decodeIfPresent(Double.self, forKey: .width) ?? 60
+        height = try c.decodeIfPresent(Double.self, forKey: .height) ?? 40
+        cornerRadius = try c.decodeIfPresent(Double.self, forKey: .cornerRadius) ?? 2
+        outline = try c.decodeIfPresent([Vec2].self, forKey: .outline)
+    }
+
+    public var isCustomOutline: Bool { (outline?.count ?? 0) >= 3 }
+
+    public var box: Box {
+        if let outline, outline.count >= 3 {
+            var minX = outline[0].x, maxX = outline[0].x, minY = outline[0].y, maxY = outline[0].y
+            for p in outline.dropFirst() {
+                minX = min(minX, p.x); maxX = max(maxX, p.x)
+                minY = min(minY, p.y); maxY = max(maxY, p.y)
+            }
+            return Box(minX: minX, minY: minY, maxX: maxX, maxY: maxY)
+        }
+        return Box(minX: 0, minY: 0, maxX: width, maxY: height)
+    }
+
+    /// 轮廓折线（多边形板返回自定义轮廓，否则为圆角矩形近似折线；顺时针，首尾不重复）。
     public func outlinePoints(cornerSegments: Int = 10) -> [Vec2] {
+        if let outline, outline.count >= 3 {
+            return outline
+        }
         let r = min(max(cornerRadius, 0), min(width, height) / 2)
         if r <= 0.0001 {
             return [Vec2(0, 0), Vec2(width, 0), Vec2(width, height), Vec2(0, height)]
@@ -298,6 +357,31 @@ public struct BoardShape: Codable, Equatable, Sendable {
         }
         return points
     }
+
+    /// 点是否在板内（多边形板按射线法判断，边界算在内）。
+    public func contains(_ p: Vec2) -> Bool {
+        if let outline, outline.count >= 3 {
+            return Geometry.pointInPolygon(p, outline) || Geometry.pointOnPolygonBoundary(p, outline)
+        }
+        return box.contains(p)
+    }
+
+    /// 点是否在板内且距板边至少 `margin`（mm）。
+    public func contains(_ p: Vec2, margin: Double) -> Bool {
+        if let outline, outline.count >= 3 {
+            guard Geometry.pointInPolygon(p, outline) else { return false }
+            return Geometry.polygonBoundaryDistance(p, outline) >= margin - 1e-9
+        }
+        return box.inset(by: margin).contains(p)
+    }
+
+    /// 多边形板框面积（mm²）。
+    public var area: Double {
+        if let outline, outline.count >= 3 {
+            return Geometry.polygonArea(outline)
+        }
+        return width * height
+    }
 }
 
 // MARK: - Design rules
@@ -317,6 +401,12 @@ public struct DesignRules: Codable, Equatable, Sendable {
     /// 允许的最小线宽 / 最小孔（mm）
     public var minTrackWidth: Double
     public var minDrill: Double
+    /// 铜层数量（2 / 4 / 6），决定使用多少个内层。
+    public var copperLayerCount: Int
+    /// 导出与绘图时是否为走线端点自动生成泪滴。
+    public var teardropsEnabled: Bool
+    /// 走线完成时是否启用推挤（推开挡路的不同网络走线）。
+    public var pushShoveEnabled: Bool
 
     public init(
         trackWidth: Double = 0.3,
@@ -326,7 +416,10 @@ public struct DesignRules: Codable, Equatable, Sendable {
         viaDrill: Double = 0.35,
         grid: Double = 0.5,
         minTrackWidth: Double = 0.15,
-        minDrill: Double = 0.2
+        minDrill: Double = 0.2,
+        copperLayerCount: Int = 2,
+        teardropsEnabled: Bool = false,
+        pushShoveEnabled: Bool = true
     ) {
         self.trackWidth = trackWidth
         self.clearance = clearance
@@ -336,6 +429,39 @@ public struct DesignRules: Codable, Equatable, Sendable {
         self.grid = grid
         self.minTrackWidth = minTrackWidth
         self.minDrill = minDrill
+        self.copperLayerCount = copperLayerCount
+        self.teardropsEnabled = teardropsEnabled
+        self.pushShoveEnabled = pushShoveEnabled
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case trackWidth, clearance, edgeClearance, viaDiameter, viaDrill, grid, minTrackWidth, minDrill
+        case copperLayerCount, teardropsEnabled, pushShoveEnabled
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        trackWidth = try c.decodeIfPresent(Double.self, forKey: .trackWidth) ?? 0.3
+        clearance = try c.decodeIfPresent(Double.self, forKey: .clearance) ?? 0.2
+        edgeClearance = try c.decodeIfPresent(Double.self, forKey: .edgeClearance) ?? 0.25
+        viaDiameter = try c.decodeIfPresent(Double.self, forKey: .viaDiameter) ?? 0.7
+        viaDrill = try c.decodeIfPresent(Double.self, forKey: .viaDrill) ?? 0.35
+        grid = try c.decodeIfPresent(Double.self, forKey: .grid) ?? 0.5
+        minTrackWidth = try c.decodeIfPresent(Double.self, forKey: .minTrackWidth) ?? 0.15
+        minDrill = try c.decodeIfPresent(Double.self, forKey: .minDrill) ?? 0.2
+        let count = try c.decodeIfPresent(Int.self, forKey: .copperLayerCount) ?? 2
+        copperLayerCount = (count == 4 || count == 6) ? count : 2
+        teardropsEnabled = try c.decodeIfPresent(Bool.self, forKey: .teardropsEnabled) ?? false
+        pushShoveEnabled = try c.decodeIfPresent(Bool.self, forKey: .pushShoveEnabled) ?? true
+    }
+
+    /// 当前板子实际使用的铜层（按顶到底顺序）。
+    public var activeCopperLayers: [LayerID] {
+        switch copperLayerCount {
+        case 4: return [.topCopper, .inner1, .inner2, .bottomCopper]
+        case 6: return LayerID.copperLayers
+        default: return [.topCopper, .bottomCopper]
+        }
     }
 }
 
@@ -343,7 +469,7 @@ public struct DesignRules: Codable, Equatable, Sendable {
 
 /// 一份 PCB 工程文档（值类型，可直接用于撤销/重做的快照）。
 public struct Design: Codable, Equatable, Sendable {
-    public static let currentFormatVersion = 1
+    public static let currentFormatVersion = 2
 
     public var formatVersion: Int
     public var name: String
@@ -357,6 +483,14 @@ public struct Design: Codable, Equatable, Sendable {
     public var vias: [Via]
     /// 手写批注（PKDrawing 序列化后的数据），仅 iOS 端读写。
     public var annotationData: Data?
+    /// 覆铜 / 铺铜区域（0.3）。
+    public var pours: [CopperPour]
+    /// 禁止区域（Keepout，0.3）。
+    public var keepouts: [KeepoutZone]
+    /// 差分对定义（0.3）。
+    public var diffPairs: [DifferentialPair]
+    /// 原理图（0.3，可选）。
+    public var schematic: Schematic?
 
     public init(
         name: String = "未命名工程",
@@ -367,6 +501,10 @@ public struct Design: Codable, Equatable, Sendable {
         tracks: [Track] = [],
         vias: [Via] = [],
         annotationData: Data? = nil,
+        pours: [CopperPour] = [],
+        keepouts: [KeepoutZone] = [],
+        diffPairs: [DifferentialPair] = [],
+        schematic: Schematic? = nil,
         formatVersion: Int = Design.currentFormatVersion,
         createdAt: Date = Date(),
         modifiedAt: Date = Date()
@@ -382,10 +520,15 @@ public struct Design: Codable, Equatable, Sendable {
         self.tracks = tracks
         self.vias = vias
         self.annotationData = annotationData
+        self.pours = pours
+        self.keepouts = keepouts
+        self.diffPairs = diffPairs
+        self.schematic = schematic
     }
 
     enum CodingKeys: String, CodingKey {
         case formatVersion, name, createdAt, modifiedAt, board, rules, nets, components, tracks, vias, annotationData
+        case pours, keepouts, diffPairs, schematic
     }
 
     public init(from decoder: Decoder) throws {
@@ -401,6 +544,10 @@ public struct Design: Codable, Equatable, Sendable {
         tracks = try c.decodeIfPresent([Track].self, forKey: .tracks) ?? []
         vias = try c.decodeIfPresent([Via].self, forKey: .vias) ?? []
         annotationData = try c.decodeIfPresent(Data.self, forKey: .annotationData)
+        pours = try c.decodeIfPresent([CopperPour].self, forKey: .pours) ?? []
+        keepouts = try c.decodeIfPresent([KeepoutZone].self, forKey: .keepouts) ?? []
+        diffPairs = try c.decodeIfPresent([DifferentialPair].self, forKey: .diffPairs) ?? []
+        schematic = try c.decodeIfPresent(Schematic.self, forKey: .schematic)
     }
 }
 

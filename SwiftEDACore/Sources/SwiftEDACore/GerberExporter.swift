@@ -19,12 +19,30 @@ public enum GerberExporter {
 
     public static func export(_ design: Design) -> [GeneratedFile] {
         let base = sanitizedBaseName(design.name)
-        return [
-            GeneratedFile(name: "\(base)-F_Cu.gbr", contents: copperGerber(design, layer: .topCopper, fileFunction: "Copper,L1,Top", mirrorX: false)),
-            GeneratedFile(name: "\(base)-B_Cu.gbr", contents: copperGerber(design, layer: .bottomCopper, fileFunction: "Copper,L2,Bot", mirrorX: true)),
-            GeneratedFile(name: "\(base)-Edge_Cuts.gbr", contents: outlineGerber(design)),
-            GeneratedFile(name: "\(base)-PTH.drl", contents: drillFile(design))
-        ]
+        var files: [GeneratedFile] = []
+        let layers = design.rules.activeCopperLayers
+        let total = layers.count
+        for (i, layer) in layers.enumerated() {
+            let lnum = i + 1
+            let suffix: String
+            let function: String
+            switch layer {
+            case .topCopper:
+                suffix = "F_Cu"; function = "Copper,L1,Top"
+            case .bottomCopper:
+                suffix = "B_Cu"; function = "Copper,L\(total),Bot"
+            default:
+                suffix = layer.shortName.replacingOccurrences(of: ".", with: "_")
+                function = "Copper,L\(lnum),Inr"
+            }
+            files.append(GeneratedFile(
+                name: "\(base)-\(suffix).gbr",
+                contents: copperGerber(design, layer: layer, fileFunction: function, mirrorX: layer == .bottomCopper)
+            ))
+        }
+        files.append(GeneratedFile(name: "\(base)-Edge_Cuts.gbr", contents: outlineGerber(design)))
+        files.append(GeneratedFile(name: "\(base)-PTH.drl", contents: drillFile(design)))
+        return files
     }
 
     // MARK: - Gerber (RS-274X)
@@ -59,6 +77,11 @@ public enum GerberExporter {
 
         let layerTracks = design.tracks.filter { $0.layer == layer }
         for t in layerTracks { _ = circleAperture(t.width) }
+        // 覆铜填充线
+        let pourStrokes = CopperPourEngine.allStrokes(design: design).filter { $0.layer == layer }
+        for st in pourStrokes { _ = circleAperture(st.width) }
+        // 泪滴
+        let teardrops: [TeardropPolygon] = design.rules.teardropsEnabled ? TeardropEngine.generate(design).filter { $0.layer == layer } : []
         for v in design.vias { _ = circleAperture(v.diameter) }
         for c in design.components {
             for p in c.pads where p.sits(on: layer) {
@@ -76,7 +99,7 @@ public enum GerberExporter {
         // ---- 头部 ----
         var out = ""
         out += "%TF.FileFunction,\(fileFunction)*%\n"
-        out += "%TF.GenerationSoftware,SwiftEDA,SwiftEDA,0.1*%\n"
+        out += "%TF.GenerationSoftware,SwiftEDA,SwiftEDA,0.3*%\n"
         out += "%FSLAX46Y46*%\n"
         out += "%MOMM*%\n"
         out += "%LPD*%\n"
@@ -98,7 +121,32 @@ public enum GerberExporter {
             out += "X\(b.0)Y\(b.1)D01*\n"
         }
 
-        // ---- 过孔（两层都有）----
+        // ---- 覆铜填充线 ----
+        for st in pourStrokes {
+            let code = circleAperture(st.width)
+            if code != currentAperture {
+                out += "D\(code)*\n"
+                currentAperture = code
+            }
+            let a = map(st.start)
+            let b = map(st.end)
+            out += "X\(a.0)Y\(a.1)D02*\n"
+            out += "X\(b.0)Y\(b.1)D01*\n"
+        }
+
+        // ---- 泪滴（G36/G37 多边形区域）----
+        for td in teardrops where td.points.count >= 3 {
+            out += "G36*\n"
+            let pts = td.points.map(map)
+            out += "X\(pts[0].0)Y\(pts[0].1)D02*\n"
+            for q in pts.dropFirst() {
+                out += "X\(q.0)Y\(q.1)D01*\n"
+            }
+            out += "X\(pts[0].0)Y\(pts[0].1)D01*\n"
+            out += "G37*\n"
+        }
+
+        // ---- 过孔（所有铜层都有）----
         for v in design.vias {
             let code = circleAperture(v.diameter)
             if code != currentAperture {
@@ -141,7 +189,7 @@ public enum GerberExporter {
         }
         var out = ""
         out += "%TF.FileFunction,Profile,NP*%\n"
-        out += "%TF.GenerationSoftware,SwiftEDA,SwiftEDA,0.1*%\n"
+        out += "%TF.GenerationSoftware,SwiftEDA,SwiftEDA,0.3*%\n"
         out += "%FSLAX46Y46*%\n"
         out += "%MOMM*%\n"
         out += "%LPD*%\n"

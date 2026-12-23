@@ -9,6 +9,7 @@ struct TopBarView: View {
     let onShowExport: () -> Void
     let onShowHelp: () -> Void
     let onShowAI: () -> Void
+    let onShowSchematic: () -> Void
 
     var body: some View {
         HStack(spacing: 8) {
@@ -82,6 +83,7 @@ struct TopBarView: View {
 
             Rectangle().fill(Color.white.opacity(0.1)).frame(width: 1, height: 20).padding(.horizontal, 4)
 
+            IconButton(systemName: "point.3.connected.trianglepath.dotted", title: "原理图") { onShowSchematic() }
             IconButton(systemName: "sparkles", title: "AI") { onShowAI() }
             IconButton(systemName: "questionmark.circle") { onShowHelp() }
             IconButton(systemName: "square.and.arrow.up") { onShowExport() }

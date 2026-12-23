@@ -44,6 +44,10 @@ extension LayerID {
     var tint: Color {
         switch self {
         case .topCopper: return Color(hex: 0xE5484D)
+        case .inner1: return Color(hex: 0x22C55E)
+        case .inner2: return Color(hex: 0xF59E0B)
+        case .inner3: return Color(hex: 0xA855F7)
+        case .inner4: return Color(hex: 0x14B8A6)
         case .bottomCopper: return Color(hex: 0x3B82F6)
         case .topSilk: return Color(hex: 0xD5DCE6)
         case .bottomSilk: return Color(hex: 0x93A4B8)
@@ -54,6 +58,10 @@ extension LayerID {
     var layerDescription: String {
         switch self {
         case .topCopper: return "顶层走线与贴片焊盘"
+        case .inner1: return "内层 1 走线与电源平面"
+        case .inner2: return "内层 2 走线与地平面"
+        case .inner3: return "内层 3 走线"
+        case .inner4: return "内层 4 走线"
         case .bottomCopper: return "底层走线与插件焊盘"
         case .topSilk: return "器件外框与位号"
         case .bottomSilk: return "底层丝印（预留）"

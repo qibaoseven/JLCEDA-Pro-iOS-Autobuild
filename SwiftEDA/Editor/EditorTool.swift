@@ -4,10 +4,14 @@ import SwiftEDACore
 /// 编辑器工具。
 enum EditorTool: String, CaseIterable, Identifiable {
     case select
+    case boxSelect
     case route
+    case diffPair
     case via
     case place
     case measure
+    case pour
+    case keepout
     case annotate
 
     var id: String { rawValue }
@@ -15,10 +19,14 @@ enum EditorTool: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .select: return "选择"
+        case .boxSelect: return "框选"
         case .route: return "走线"
+        case .diffPair: return "差分对"
         case .via: return "过孔"
         case .place: return "放置"
         case .measure: return "测量"
+        case .pour: return "铺铜"
+        case .keepout: return "禁布区"
         case .annotate: return "批注"
         }
     }
@@ -27,10 +35,14 @@ enum EditorTool: String, CaseIterable, Identifiable {
     var icon: String {
         switch self {
         case .select: return "cursorarrow"
+        case .boxSelect: return "rectangle.dashed"
         case .route: return "scribble"
+        case .diffPair: return "arrow.left.arrow.right"
         case .via: return "circle.circle"
         case .place: return "square.grid.2x2"
         case .measure: return "ruler"
+        case .pour: return "square.dashed.inset.filled"
+        case .keepout: return "nosign"
         case .annotate: return "pencil.tip"
         }
     }
@@ -39,10 +51,14 @@ enum EditorTool: String, CaseIterable, Identifiable {
     var hint: String {
         switch self {
         case .select: return "点按选中，拖动器件移动，空白处拖动平移画布"
+        case .boxSelect: return "拖出选框多选器件；点按器件加选/取消；右侧可复制、阵列、对齐、分布"
         case .route: return "从焊盘或空白处按住拖动走线，松手完成"
-        case .via: return "点按画布放置过孔（连通顶层与底层）"
+        case .diffPair: return "从焊盘按住拖动：沿中心线自动生成等距双线差分对（需先在右侧选择网络）"
+        case .via: return "点按画布放置过孔（贯通顶层与底层）"
         case .place: return "点按画布放置器件，可连续放置"
         case .measure: return "按住拖动测量两点距离"
+        case .pour: return "拖出矩形区域自动铺铜（右侧可选网格/实心与填充间距）"
+        case .keepout: return "拖出矩形区域放置禁止区域（禁走线 / 禁过孔 / 禁铺铜）"
         case .annotate: return "Apple Pencil 自由书写，双指缩放平移"
         }
     }

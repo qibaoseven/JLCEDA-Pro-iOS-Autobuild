@@ -5,7 +5,11 @@ import SwiftEDACore
 struct LayerPanelView: View {
     @ObservedObject var model: EditorViewModel
 
-    private let displayOrder: [LayerID] = [.topCopper, .bottomCopper, .topSilk, .boardOutline, .bottomSilk]
+    private var displayOrder: [LayerID] {
+        var order: [LayerID] = model.design.rules.activeCopperLayers
+        order.append(contentsOf: [.topSilk, .boardOutline, .bottomSilk])
+        return order
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {

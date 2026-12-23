@@ -2,6 +2,13 @@ import Foundation
 import SwiftUI
 import SwiftEDACore
 
+/// 自动识别的差分对候选。
+struct DiffPairCandidate: Identifiable {
+    let netA: Net
+    let netB: Net
+    var id: String { netA.id.uuidString + "|" + netB.id.uuidString }
+}
+
 /// 编辑器状态机：持有文档、视口、工具与撤销栈，供 SwiftUI 视图与画布 UIView 共同读写。
 @MainActor
 final class EditorViewModel: ObservableObject {
@@ -19,6 +26,20 @@ final class EditorViewModel: ObservableObject {
     @Published var activeLayer: LayerID = .topCopper
     @Published var layerVisibility: [LayerID: Bool] = Dictionary(uniqueKeysWithValues: LayerID.allCases.map { ($0, true) })
     @Published var selection: Selection?
+    /// 多选（框选工具 / AI 批量操作）选中的器件 ID 集合。
+    @Published var multiSelection: Set<UUID> = []
+    /// 框选 / 铺铜 / 禁止区域拖拽中的矩形（板坐标 mm）。
+    @Published var marqueeRect: Box?
+    /// 内部剪贴板（复制 / 粘贴器件）。
+    @Published var clipboard = ComponentClipboard()
+    /// 差分对布线工具选择的两条网络。
+    @Published var diffPairNetA: UUID?
+    @Published var diffPairNetB: UUID?
+    /// 自动布线进行中标记与最近一次报告。
+    @Published var isAutorouting = false
+    @Published var lastAutorouteReport: String?
+    /// 铺铜填充线间距（0 = 实心）。
+    @Published var pourHatchSpacing: Double = 0
 
     // MARK: Canvas state
 
@@ -126,6 +147,10 @@ final class EditorViewModel: ObservableObject {
         }
         if newTool != .annotate {
             previousToolBeforeAnnotate = newTool
+        }
+        marqueeRect = nil
+        if newTool != .boxSelect && newTool != .select {
+            multiSelection = []
         }
         if newTool == .place && pendingTemplateID == nil {
             pendingTemplateID = FootprintLibrary.resistor0603.id
@@ -253,6 +278,17 @@ final class EditorViewModel: ObservableObject {
 
     /// 纯点按选中。
     func tapSelect(_ hit: DesignHit?) {
+        if tool == .boxSelect {
+            guard let hit else {
+                multiSelection.removeAll()
+                return
+            }
+            if let cid = componentID(for: hit) {
+                if multiSelection.contains(cid) { multiSelection.remove(cid) } else { multiSelection.insert(cid) }
+                selection = nil
+            }
+            return
+        }
         guard let hit else {
             selection = nil
             return
@@ -267,6 +303,194 @@ final class EditorViewModel: ObservableObject {
 
     func clearSelection() {
         selection = nil
+        multiSelection.removeAll()
+        marqueeRect = nil
+    }
+
+    // MARK: Multi-select / marquee / copy / array / align
+
+    private var marqueeAnchorStorage: Vec2 = .zero
+
+    /// 框选起点。
+    func beginMarquee(at world: Vec2) {
+        marqueeAnchorStorage = world
+        marqueeRect = Box(world, world)
+    }
+
+    /// 框选拖动。
+    func updateMarquee(to world: Vec2) {
+        marqueeRect = Box(marqueeAnchorStorage, world)
+    }
+
+    /// 区域起点（铺铜 / 禁止区域 / 框选共用）。
+    func beginRegion(at world: Vec2) {
+        marqueeAnchorStorage = world
+        marqueeRect = Box(world, world)
+    }
+
+    func updateRegion(to world: Vec2) {
+        marqueeRect = Box(marqueeAnchorStorage, world)
+    }
+
+    /// 结束框选：选中包围盒与选框相交的所有器件。
+    func endMarquee() {
+        guard let rect = marqueeRect else { return }
+        marqueeRect = nil
+        guard rect.width > 0.2 || rect.height > 0.2 else { return }
+        let hits = design.components.filter { $0.boundingBox.intersects(rect) }.map { $0.id }
+        multiSelection = Set(hits)
+        selection = nil
+        if hits.isEmpty {
+            showToast("框选范围内没有器件")
+        } else {
+            showToast("已框选 \(hits.count) 个器件")
+        }
+    }
+
+    func cancelMarquee() {
+        marqueeRect = nil
+    }
+
+    /// 结束铺铜 / 禁止区域拖拽并提交。
+    func finishRegion(asPour: Bool) {
+        guard let rect = marqueeRect else { return }
+        marqueeRect = nil
+        guard rect.width >= 1.0, rect.height >= 1.0 else {
+            showToast("区域太小（至少 1×1 mm）", error: true)
+            return
+        }
+        let clamped = Box(
+            minX: max(0, min(rect.minX, rect.maxX)), minY: max(0, min(rect.minY, rect.maxY)),
+            maxX: min(design.board.width, max(rect.minX, rect.maxX)), maxY: min(design.board.height, max(rect.minY, rect.maxY))
+        )
+        guard clamped.width >= 1.0, clamped.height >= 1.0 else { return }
+        let outline = [Vec2(clamped.minX, clamped.minY), Vec2(clamped.maxX, clamped.minY), Vec2(clamped.maxX, clamped.maxY), Vec2(clamped.minX, clamped.maxY)]
+        if asPour {
+            let layer = activeLayer.isCopper ? activeLayer : .topCopper
+            applyDesignChange("已添加铺铜 \(layer.shortName) · \(Int(Geometry.polygonArea(outline).rounded())) mm²") { d in
+                let net: UUID
+                if let gnd = d.net(withName: "GND") {
+                    net = gnd.id
+                } else {
+                    let n = Net(name: "GND")
+                    d.nets.append(n)
+                    net = n.id
+                }
+                let pour = CopperPour(
+                    netID: net, layer: layer, outline: outline,
+                    clearance: d.rules.clearance + 0.1,
+                    hatchSpacing: self.pourHatchSpacing,
+                    hatchWidth: max(self.routeWidth, 0.25)
+                )
+                d.pours.append(pour)
+            }
+        } else {
+            applyDesignChange("已添加禁止区域（\(Int(clamped.width))×\(Int(clamped.height)) mm）") { d in
+                let ko = KeepoutZone(name: "禁布区 \(d.keepouts.count + 1)", outline: outline, layers: [], noTracks: true, noVias: true, noPours: true)
+                d.keepouts.append(ko)
+            }
+        }
+    }
+
+    /// 当前参与批量操作的器件 ID：优先多选，其次单选器件。
+    var batchComponentIDs: [UUID] {
+        if !multiSelection.isEmpty { return Array(multiSelection) }
+        switch selection {
+        case .component(let id)?: return [id]
+        case .pad(let cid, _)?: return [cid]
+        default: return []
+        }
+    }
+
+    func copySelection() {
+        let ids = batchComponentIDs
+        guard !ids.isEmpty else {
+            showToast("请先选中要复制的器件", error: true)
+            return
+        }
+        clipboard = ComponentClipboard(components: design.copyComponents(ids))
+        showToast("已复制 \(clipboard.components.count) 个器件")
+    }
+
+    func pasteClipboard() {
+        guard !clipboard.isEmpty else {
+            showToast("剪贴板为空", error: true)
+            return
+        }
+        let copied = clipboard.components
+        var newIDs: [UUID] = []
+        let ok = applyDesignChange("已粘贴 \(copied.count) 个器件") { d in
+            newIDs = d.pasteComponents(copied, offset: Vec2(2.5, 2.5))
+        }
+        guard ok else { return }
+        multiSelection = Set(newIDs)
+        selection = nil
+    }
+
+    func duplicateSelection() {
+        let ids = batchComponentIDs
+        guard !ids.isEmpty else { return }
+        var newIDs: [UUID] = []
+        let ok = applyDesignChange("已复制 \(ids.count) 个器件（偏移 2.5 mm）") { d in
+            newIDs = d.duplicateComponents(ids, offset: Vec2(2.5, 2.5))
+        }
+        guard ok else { return }
+        multiSelection = Set(newIDs)
+        selection = nil
+    }
+
+    func arraySelection(columns: Int, rows: Int, dx: Double, dy: Double) {
+        let ids = batchComponentIDs
+        guard !ids.isEmpty else {
+            showToast("请先选中器件", error: true)
+            return
+        }
+        var newIDs: [UUID] = []
+        let ok = applyDesignChange("阵列复制 \(columns)×\(rows)（间距 \(dx.fixed(1)) / \(dy.fixed(1)) mm）") { d in
+            newIDs = d.arrayComponents(ids, columns: columns, rows: rows, dx: dx, dy: dy)
+        }
+        if ok {
+            multiSelection = Set(newIDs)
+            selection = nil
+        }
+    }
+
+    func alignSelection(_ mode: AlignMode) {
+        let ids = batchComponentIDs
+        guard ids.count >= 2 else {
+            showToast("至少选中 2 个器件才能对齐", error: true)
+            return
+        }
+        applyDesignChange("已\(mode.title)") { d in
+            d.alignComponents(ids, mode: mode)
+        }
+    }
+
+    func distributeSelection(_ axis: DistributeAxis) {
+        let ids = batchComponentIDs
+        guard ids.count >= 3 else {
+            showToast("至少选中 3 个器件才能等距分布", error: true)
+            return
+        }
+        applyDesignChange(axis == .horizontal ? "已水平等距分布" : "已垂直等距分布") { d in
+            d.distributeComponents(ids, axis: axis)
+        }
+    }
+
+    func flipSelection(horizontal: Bool) {
+        let ids = batchComponentIDs
+        guard !ids.isEmpty else { return }
+        applyDesignChange(horizontal ? "已水平翻转选中器件位置" : "已垂直翻转选中器件位置") { d in
+            d.flipComponents(ids, horizontal: horizontal)
+        }
+    }
+
+    /// 选中全部器件（⌘A）。
+    func selectAllComponents() {
+        tool = .boxSelect
+        multiSelection = Set(design.components.map { $0.id })
+        selection = nil
+        showToast("已选中全部 \(multiSelection.count) 个器件")
     }
 
     // MARK: Component drag
@@ -346,13 +570,131 @@ final class EditorViewModel: ObservableObject {
         let length = draft.length
         let netName = design.netName(for: netID)
 
+        // 差分对布线：沿中心线生成两条等距走线
+        if tool == .diffPair, let netA = diffPairNetA, let netB = diffPairNetB {
+            let gap = design.rules.clearance
+            let pair = DifferentialPairEngine.routePair(path: path, width: width, gap: gap)
+            pushUndo()
+            var d = design
+            d.addTrackPath(pair.netA, layer: layer, width: width, netID: netA)
+            d.addTrackPath(pair.netB, layer: layer, width: width, netID: netB)
+            if !d.diffPairs.contains(where: { ($0.netA == netA && $0.netB == netB) || ($0.netA == netB && $0.netB == netA) }) {
+                let names = "\(d.netName(for: netA))/\(d.netName(for: netB))"
+                d.diffPairs.append(DifferentialPair(name: names, netA: netA, netB: netB, width: width, gap: gap, layer: layer))
+            }
+            design = d
+            markDirty()
+            showToast(String(format: "差分对已布线 %.2f mm · 间距 %.2f mm · %@", length, gap, layer.shortName))
+            return
+        }
+
         pushUndo()
         var d = design
-        d.addTrackPath(path, layer: layer, width: width, netID: netID)
+        let added = d.addTrackPath(path, layer: layer, width: width, netID: netID)
+        var shoveText = ""
+        if d.rules.pushShoveEnabled && !added.isEmpty {
+            let moved = PushShoveEngine.shove(design: &d, movedTrackIDs: added)
+            if moved > 0 { shoveText = " · 推挤了 \(moved) 段挡路线" }
+        }
         design = d
         markDirty()
-        showToast(String(format: "已布线 %.2f mm · %@ · %@ · 线宽 %.2f mm", length, netName, layer.shortName, width))
+        showToast(String(format: "已布线 %.2f mm · %@ · %@ · 线宽 %.2f mm", length, netName, layer.shortName, width) + shoveText)
     }
+
+    /// 添加差分对（不布线，仅登记）。
+    func registerDifferentialPair(netA: UUID, netB: UUID, width: Double, gap: Double, layer: LayerID) {
+        applyDesignChange("已登记差分对 \(design.netName(for: netA))/\(design.netName(for: netB))") { d in
+            if !d.diffPairs.contains(where: { ($0.netA == netA && $0.netB == netB) || ($0.netA == netB && $0.netB == netA) }) {
+                d.diffPairs.append(DifferentialPair(name: "\(d.netName(for: netA))/\(d.netName(for: netB))", netA: netA, netB: netB, width: width, gap: gap, layer: layer))
+            }
+        }
+    }
+
+    /// 从网络名自动识别候选差分对（_P/_N、+/-、_DP/_DM 等）。
+    var diffPairCandidates: [DiffPairCandidate] {
+        var result: [DiffPairCandidate] = []
+        var used = Set<UUID>()
+        let nets = design.nets
+        for a in nets where !used.contains(a.id) {
+            let name = a.name
+            var partnerName: String?
+            if name.hasSuffix("_P") { partnerName = String(name.dropLast(2)) + "_N" }
+            else if name.hasSuffix("_N") { partnerName = String(name.dropLast(2)) + "_P" }
+            else if name.hasSuffix("+") { partnerName = String(name.dropLast(1)) + "-" }
+            else if name.hasSuffix("-") { partnerName = String(name.dropLast(1)) + "+" }
+            else if name.hasSuffix("_DP") { partnerName = String(name.dropLast(3)) + "_DM" }
+            else if name.hasSuffix("_DM") { partnerName = String(name.dropLast(3)) + "_DP" }
+            if let pn = partnerName, let b = nets.first(where: { $0.name == pn && $0.id != a.id && !used.contains($0.id) }) {
+                result.append(DiffPairCandidate(netA: a, netB: b))
+                used.insert(a.id); used.insert(b.id)
+            }
+        }
+        return result
+    }
+
+    /// 内置 A* 自动布线（后台线程执行，完成后入撤销栈）。
+    func runAutoroute() {
+        guard !isAutorouting else { return }
+        guard !airwires.isEmpty else {
+            showToast("没有未布通的飞线，无需自动布线")
+            return
+        }
+        let base = design
+        isAutorouting = true
+        showToast("自动布线中…（内置 A* 迷宫布线器）")
+        Task.detached(priority: .userInitiated) { [weak self] in
+            var work = base
+            let report = Autorouter.route(&work)
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                self.isAutorouting = false
+                if report.tracksAdded > 0 || report.viasAdded > 0 {
+                    self.pushUndoSnapshot(base)
+                    self.design = work
+                    self.validateSelection()
+                    self.markDirty()
+                }
+                self.lastAutorouteReport = report.summary
+                self.showToast(report.summary, error: report.routed == 0)
+            }
+        }
+    }
+
+    func setCopperLayerCount(_ count: Int) {
+        guard [2, 4, 6].contains(count), count != design.rules.copperLayerCount else { return }
+        applyDesignChange("铜层数已设为 \(count) 层") { d in
+            d.rules.copperLayerCount = count
+            if !d.rules.activeCopperLayers.contains(self.activeLayer), self.activeLayer.isCopper {
+                self.activeLayer = .topCopper
+            }
+        }
+    }
+
+    func setTeardrops(_ enabled: Bool) {
+        applyDesignChange(enabled ? "已开启泪滴（导出与预览生效）" : "已关闭泪滴") { d in
+            d.rules.teardropsEnabled = enabled
+        }
+    }
+
+    func setPushShove(_ enabled: Bool) {
+        applyDesignChange(enabled ? "已开启推挤布线" : "已关闭推挤布线") { d in
+            d.rules.pushShoveEnabled = enabled
+        }
+    }
+
+    /// 添加一条贯穿全板的任意多边形/矩形板框（简化：由 4 个顶点定义 / 直接给轮廓）。
+    func setBoardOutline(_ outline: [Vec2]?) {
+        guard let outline, outline.count >= 3 else { return }
+        let area = Geometry.polygonArea(outline)
+        applyDesignChange("已设置多边形板框（\(outline.count) 个顶点，\(Int(area.rounded())) mm²）") { d in
+            var box = Box(outline[0], outline[0])
+            for p in outline.dropFirst() { box = box.union(Box(p, p)) }
+            d.board.width = box.width
+            d.board.height = box.height
+            d.board.outline = outline
+        }
+    }
+
 
     func cancelRoute() {
         draftRoute = nil
@@ -517,6 +859,9 @@ final class EditorViewModel: ObservableObject {
     }
 
     private func validateSelection() {
+        if !multiSelection.isEmpty {
+            multiSelection = multiSelection.filter { design.component(withID: $0) != nil }
+        }
         guard let selection else { return }
         switch selection {
         case .component(let id):
@@ -531,6 +876,17 @@ final class EditorViewModel: ObservableObject {
     }
 
     func deleteSelection() {
+        if !multiSelection.isEmpty {
+            let ids = multiSelection
+            multiSelection.removeAll()
+            selection = nil
+            let ok = applyDesignChange("已删除 \(ids.count) 个器件") { d in
+                for id in ids { d.removeComponent(id) }
+                d.pruneUnusedNets()
+            }
+            if ok { showToast("已删除 \(ids.count) 个器件") }
+            return
+        }
         guard let selection else { return }
         let hit: DesignHit
         switch selection {

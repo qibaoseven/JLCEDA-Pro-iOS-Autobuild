@@ -8,6 +8,7 @@ public struct DRCViolation: Identifiable, Equatable, Sendable {
         case drillSize
         case annularRing
         case boardEdge
+        case keepout
 
         public var title: String {
             switch self {
@@ -16,6 +17,7 @@ public struct DRCViolation: Identifiable, Equatable, Sendable {
             case .drillSize: return "孔径过小"
             case .annularRing: return "过孔焊环过小"
             case .boardEdge: return "距板边过近"
+            case .keepout: return "禁止区域违规"
             }
         }
     }
@@ -42,7 +44,6 @@ public enum DRCEngine {
         let tracks = design.tracks
         let vias = design.vias
         let components = design.components
-        let innerBoard = design.board.box.inset(by: rules.edgeClearance)
         let clearance = rules.clearance
 
         // 1. 线宽
@@ -72,10 +73,10 @@ public enum DRCEngine {
             }
         }
 
-        // 3. 板边距离
+        // 3. 板边距离（支持圆角矩形与任意多边形板框）
         for t in tracks {
-            let allowed = innerBoard.inset(by: t.width / 2)
-            if !allowed.contains(t.start) || !allowed.contains(t.end) {
+            let margin = rules.edgeClearance + t.width / 2
+            if !design.board.contains(t.start, margin: margin) || !design.board.contains(t.end, margin: margin) {
                 violations.append(DRCViolation(
                     kind: .boardEdge,
                     location: t.midpoint,
@@ -84,8 +85,7 @@ public enum DRCEngine {
             }
         }
         for via in vias {
-            let allowed = innerBoard.inset(by: via.diameter / 2)
-            if !allowed.contains(via.position) {
+            if !design.board.contains(via.position, margin: rules.edgeClearance + via.diameter / 2) {
                 violations.append(DRCViolation(
                     kind: .boardEdge,
                     location: via.position,
@@ -97,7 +97,7 @@ public enum DRCEngine {
             for p in c.pads {
                 let b = p.boundingBox
                 let corners = [Vec2(b.minX, b.minY), Vec2(b.maxX, b.minY), Vec2(b.maxX, b.maxY), Vec2(b.minX, b.maxY)]
-                if corners.contains(where: { !innerBoard.contains($0) }) {
+                if corners.contains(where: { !design.board.contains($0, margin: rules.edgeClearance) }) {
                     violations.append(DRCViolation(
                         kind: .boardEdge,
                         location: p.position,
@@ -217,6 +217,28 @@ public enum DRCEngine {
                             message: "\(a.ref).\(a.pad.number) 与 \(b.ref).\(b.pad.number) 焊盘间距 \(fmt(max(gap, 0))) mm，要求 ≥ \(fmt(clearance)) mm"
                         ))
                     }
+                }
+            }
+        }
+
+        // 10. 禁止区域（Keepout）
+        for k in design.keepouts {
+            if k.noTracks {
+                for t in tracks where k.applies(to: t.layer) && Geometry.segmentIntersectsPolygon(t.start, t.end, k.outline) {
+                    violations.append(DRCViolation(
+                        kind: .keepout,
+                        location: t.midpoint,
+                        message: "\(t.layer.shortName) 走线穿过禁止区域「\(k.name)」"
+                    ))
+                }
+            }
+            if k.noVias {
+                for v in vias where k.contains(v.position) {
+                    violations.append(DRCViolation(
+                        kind: .keepout,
+                        location: v.position,
+                        message: "过孔落在禁止区域「\(k.name)」内"
+                    ))
                 }
             }
         }

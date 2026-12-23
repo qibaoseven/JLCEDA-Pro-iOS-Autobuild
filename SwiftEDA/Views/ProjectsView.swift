@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 import SwiftEDACore
 
 /// 打开编辑器时传递的会话数据。
@@ -16,6 +17,8 @@ struct ProjectsView: View {
     @State private var renameTarget: ProjectItem?
     @State private var renameText: String = ""
     @State private var showSettings = false
+    @State private var showKiCadImporter = false
+    @State private var importErrorText: String?
     @EnvironmentObject private var settings: AppSettings
 
     private struct TemplateItem: Identifiable {
@@ -80,6 +83,17 @@ struct ProjectsView: View {
         .sheet(isPresented: $showSettings) {
             SettingsView()
                 .environmentObject(settings)
+        }
+        .fileImporter(isPresented: $showKiCadImporter, allowedContentTypes: [.item], allowsMultipleSelection: false) { result in
+            handleKiCadImport(result)
+        }
+        .alert("导入失败", isPresented: Binding(
+            get: { importErrorText != nil },
+            set: { if !$0 { importErrorText = nil } }
+        )) {
+            Button("好", role: .cancel) { importErrorText = nil }
+        } message: {
+            Text(importErrorText ?? "")
         }
         .alert("重命名工程", isPresented: Binding(
             get: { renameTarget != nil },
@@ -220,6 +234,38 @@ struct ProjectsView: View {
                     }
                     .buttonStyle(.plain)
                 }
+                Button {
+                    showKiCadImporter = true
+                } label: {
+                    HStack(spacing: 14) {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .fill(Color(hex: 0xF59E0B).opacity(0.15))
+                            Image(systemName: "square.and.arrow.down")
+                                .font(.system(size: 20, weight: .semibold))
+                                .foregroundStyle(Color(hex: 0xF59E0B))
+                        }
+                        .frame(width: 48, height: 48)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("导入 KiCad 工程")
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundStyle(Color.edTextPrimary)
+                            Text("选择 .kicad_pcb 文件：解析器件/焊盘/走线/过孔/板框并打开编辑")
+                                .font(.system(size: 12))
+                                .foregroundStyle(Color.edTextSecondary)
+                                .multilineTextAlignment(.leading)
+                                .lineLimit(2)
+                        }
+                        Spacer(minLength: 4)
+                        Image(systemName: "arrow.down.doc.fill")
+                            .font(.system(size: 20))
+                            .foregroundStyle(Color(hex: 0xF59E0B))
+                    }
+                    .padding(16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .glassPanel(cornerRadius: 18)
+                }
+                .buttonStyle(.plain)
             }
         }
     }
@@ -365,6 +411,33 @@ struct ProjectsView: View {
     }
 
     // MARK: Actions
+
+    private func handleKiCadImport(_ result: Result<[URL], Error>) {
+        switch result {
+        case .failure(let error):
+            importErrorText = error.localizedDescription
+        case .success(let urls):
+            guard let url = urls.first else { return }
+            let accessed = url.startAccessingSecurityScopedResource()
+            defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+            do {
+                let data = try Data(contentsOf: url)
+                guard let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) else {
+                    importErrorText = "文件不是文本格式，无法解析为 .kicad_pcb"
+                    return
+                }
+                let name = url.deletingPathExtension().lastPathComponent
+                let design = try KiCADImporter.parse(text, name: name.isEmpty ? "KiCad 导入" : name)
+                guard let savedURL = store.create(from: design) else {
+                    importErrorText = store.lastError ?? "保存导入的工程失败"
+                    return
+                }
+                openProject(at: savedURL)
+            } catch {
+                importErrorText = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            }
+        }
+    }
 
     private func createProject(from template: TemplateItem) {
         let design = template.make()

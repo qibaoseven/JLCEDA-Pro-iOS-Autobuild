@@ -18,6 +18,10 @@ final class AIChatViewModel: ObservableObject {
     @Published var input: String = ""
     @Published var isSending = false
     @Published var statusText: String = ""
+    /// 是否在发送时附带当前画布截图（多模态）。
+    @Published var attachScreenshot: Bool = true
+    /// 最近一次发送是否真的带上了截图。
+    @Published var lastSentWithImage: Bool = false
 
     let model: EditorViewModel
     private let settings: AppSettings
@@ -74,22 +78,57 @@ final class AIChatViewModel: ObservableObject {
             }
         }
 
-        items.append(AIChatItem(role: .user, text: text))
+        // 可选多模态：把当前画布渲染成 PNG（1200×840，较小体积）随消息发送
+        var imageBase64: String?
+        if attachScreenshot {
+            if let png = BoardSnapshot.renderPNG(
+                design: model.design,
+                visibleLayers: model.visibleLayers,
+                pixelSize: CGSize(width: 1200, height: 840)
+            ) {
+                imageBase64 = png.base64EncodedString()
+            }
+        }
+        lastSentWithImage = imageBase64 != nil
+        items.append(AIChatItem(role: .user, text: imageBase64 == nil ? text : text + "\n📷 附带当前画布截图"))
         let activeSession = currentSession()
         let api = PCBToolAPI(model: model, backupStore: backups, settings: settings)
+        statusText = "思考中…"
+        var streamingIndex: Int?
 
         do {
             let reply = try await activeSession.send(
                 userText: text,
+                imageBase64: imageBase64,
                 specs: PCBToolAPI.specs,
                 onEvent: { [weak self] line in
-                    self?.items.append(AIChatItem(role: .tool, text: line))
+                    guard let self else { return }
+                    self.items.append(AIChatItem(role: .tool, text: line))
+                    self.statusText = line.hasPrefix("   ↳") ? "处理中…" : "调用工具…"
+                },
+                onDelta: { [weak self] delta in
+                    guard let self else { return }
+                    if let idx = streamingIndex, idx < self.items.count {
+                        self.items[idx].text += delta
+                    } else {
+                        let item = AIChatItem(role: .assistant, text: delta)
+                        self.items.append(item)
+                        streamingIndex = self.items.count - 1
+                    }
+                    self.statusText = "回复中…"
                 },
                 execute: { name, args in
                     api.execute(name: name, arguments: args)
                 }
             )
-            items.append(AIChatItem(role: .assistant, text: reply))
+            if let idx = streamingIndex, idx < items.count {
+                // 流式内容已完整显示；仅在流式过程中没收到任何增量时回退为最终文本
+                if items[idx].text.isEmpty {
+                    items[idx].text = reply
+                }
+            } else {
+                items.append(AIChatItem(role: .assistant, text: reply))
+            }
         } catch {
             let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
             items.append(AIChatItem(role: .error, text: message))
@@ -218,6 +257,11 @@ struct AIChatView: View {
                     withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(last.id, anchor: .bottom) }
                 }
             }
+            .onChange(of: vm.items.last?.text) { _, _ in
+                if let last = vm.items.last {
+                    proxy.scrollTo(last.id, anchor: .bottom)
+                }
+            }
             .onChange(of: vm.isSending) { _, sending in
                 if sending {
                     withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("sending-indicator", anchor: .bottom) }
@@ -236,7 +280,7 @@ struct AIChatView: View {
                     .font(.system(size: 19, weight: .bold))
                     .foregroundStyle(Color.edTextPrimary)
             }
-            Text("AI 通过和手动操作完全相同的 PCB 工具接口工作：查看设计、放置/移动/旋转/删除器件、走线、打过孔、改规则、跑 DRC、导出制造文件、备份与恢复。每次发消息前会自动备份 PCB（可在设置里关闭，默认保留 7 天）。")
+            Text("AI 通过和手动操作完全相同的 PCB 工具接口工作：查看设计、放置/移动/旋转/删除器件、走线、打过孔、改规则、跑 DRC、自动布线、铺铜/禁止区/泪滴/差分对、多层板、器件阵列/对齐、原理图与 ERC、导出制造文件、备份与恢复。回复为流式输出；发送时可附带当前画布截图让它“看着板子改”。每次发消息前会自动备份 PCB（可在设置里关闭，默认保留 7 天）。")
                 .font(.system(size: 13))
                 .foregroundStyle(Color.edTextSecondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -358,6 +402,39 @@ struct AIChatView: View {
     // MARK: Input bar
 
     private var inputBar: some View {
+        VStack(spacing: 6) {
+            HStack(spacing: 8) {
+                Button {
+                    vm.attachScreenshot.toggle()
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: vm.attachScreenshot ? "photo.badge.checkmark.fill" : "photo")
+                            .font(.system(size: 11, weight: .semibold))
+                        Text(vm.attachScreenshot ? "附带画布截图 · 开" : "附带画布截图 · 关")
+                            .font(.system(size: 11.5, weight: .semibold))
+                    }
+                    .foregroundStyle(vm.attachScreenshot ? Color.edAccent : Color.edTextTertiary)
+                    .padding(.horizontal, 9)
+                    .frame(height: 26)
+                    .background(Capsule().fill(vm.attachScreenshot ? Color.edAccent.opacity(0.16) : Color.white.opacity(0.05)))
+                }
+                .buttonStyle(.plain)
+                .disabled(vm.isSending)
+                Spacer()
+                Text(vm.attachScreenshot ? "视觉模型可看到当前布局/走线/DRC 标记" : "纯文本模式")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(Color.edTextTertiary)
+                    .lineLimit(1)
+            }
+            inputRow
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 8)
+        .padding(.bottom, 10)
+        .background(Color(hex: 0x0A0E14))
+    }
+
+    private var inputRow: some View {
         HStack(alignment: .bottom, spacing: 8) {
             TextField("描述你想做的 PCB 修改…", text: $vm.input, axis: .vertical)
                 .lineLimit(1...4)
@@ -386,8 +463,5 @@ struct AIChatView: View {
             .buttonStyle(.plain)
             .disabled(vm.isSending || vm.input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .background(Color(hex: 0x0A0E14))
     }
 }

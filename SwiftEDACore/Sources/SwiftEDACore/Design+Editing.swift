@@ -241,7 +241,7 @@ extension Design {
     @discardableResult
     public mutating func addTrack(from start: Vec2, to end: Vec2, layer: LayerID, width: Double, netID: UUID? = nil) -> UUID? {
         guard start.distance(to: end) > 1e-6 else { return nil }
-        let copperLayer: LayerID = layer == .bottomCopper ? .bottomCopper : .topCopper
+        let copperLayer: LayerID = layer.isCopper ? layer : .topCopper
         let track = Track(layer: copperLayer, start: start, end: end, width: width, netID: netID)
         tracks.append(track)
         return track.id

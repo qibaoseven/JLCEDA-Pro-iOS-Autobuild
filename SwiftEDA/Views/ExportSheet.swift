@@ -8,6 +8,8 @@ struct ExportSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var exported: ExportBundle?
+    @State private var showGerberPreview = false
+    @State private var show3DPreview = false
 
     struct ExportFile: Identifiable {
         let id = UUID()
@@ -32,13 +34,43 @@ struct ExportSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     exportRow(
+                        icon: "eye.fill",
+                        tint: Color(hex: 0x38BDF8),
+                        title: "Gerber 预览",
+                        subtitle: "内置 Gerber 解析器读回导出的各层（铜层 / 板框 / 钻孔）并叠层显示，可点图层开关",
+                        buttonTitle: "预览"
+                    ) {
+                        showGerberPreview = true
+                    }
+
+                    exportRow(
+                        icon: "cube.fill",
+                        tint: Color(hex: 0xF472B6),
+                        title: "3D 预览",
+                        subtitle: "SceneKit 渲染板子、走线、焊盘、过孔与器件，可拖动旋转查看",
+                        buttonTitle: "预览"
+                    ) {
+                        show3DPreview = true
+                    }
+
+                    exportRow(
                         icon: "square.stack.3d.up.fill",
                         tint: Color.edAccent,
                         title: "Gerber + Excellon 制造文件",
-                        subtitle: "顶层铜箔 / 底层铜箔 / 板框 / PTH 钻孔，共 4 个文件（mm）",
+                        subtitle: "\(design.rules.activeCopperLayers.count) 个铜层（含内层）+ 铺铜/泪滴 + 任意板框 + PTH 钻孔（mm）",
                         buttonTitle: "生成"
                     ) {
                         exportGerber()
+                    }
+
+                    exportRow(
+                        icon: "shippingbox.fill",
+                        tint: Color(hex: 0x22C55E),
+                        title: "一键下单资料包",
+                        subtitle: "Gerber + BOM + CPL 坐标 + 下单说明.md 一次生成，全部一起分享给板厂 / SMT",
+                        buttonTitle: "打包"
+                    ) {
+                        exportOrderPackage()
                     }
 
                     exportRow(
@@ -103,6 +135,12 @@ struct ExportSheet: View {
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
         .preferredColorScheme(.dark)
+        .sheet(isPresented: $showGerberPreview) {
+            GerberPreviewSheet(design: design)
+        }
+        .sheet(isPresented: $show3DPreview) {
+            Board3DSheet(design: design)
+        }
     }
 
     // MARK: Rows
@@ -220,7 +258,7 @@ struct ExportSheet: View {
     }
 
     private var disclaimer: some View {
-        Text("MVP 导出说明：Gerber 为简化实现（直线段、圆形/矩形焊盘、外框线宽），生成后请在专业 CAM 工具中复核再投板；钻孔文件为公制 Excellon。")
+        Text("导出说明：Gerber 为内置简化实现（直线段、圆形/矩形焊盘、铺铜填充线、泪滴 G36/G37 区域、任意多边形板框、内层铜箔），钻孔文件为公制 Excellon；「一键下单资料包」为本地打包（不调用板厂私有下单接口），生成后请在专业 CAM 工具中复核再投板。")
             .font(.system(size: 11))
             .foregroundStyle(Color.edTextTertiary)
             .fixedSize(horizontal: false, vertical: true)
@@ -249,7 +287,7 @@ struct ExportSheet: View {
             }
             exported = ExportBundle(
                 title: "Gerber 制造文件已生成",
-                detail: "4 个文件已写入临时目录，点下方按钮通过系统分享保存到“文件”或发送给板厂。",
+                detail: "\(files.count) 个文件已写入临时目录，点下方按钮通过系统分享保存到“文件”或发送给板厂。",
                 files: files
             )
         } catch {
@@ -297,6 +335,58 @@ struct ExportSheet: View {
             )
         } catch {
             exported = ExportBundle(title: "导出失败", detail: error.localizedDescription, files: [])
+        }
+    }
+
+    private func exportOrderPackage() {
+        let generated = GerberExporter.export(design)
+        let dir = exportDirectory().appendingPathComponent("Order-\(baseName)", isDirectory: true)
+        try? FileManager.default.removeItem(at: dir)
+        var files: [ExportFile] = []
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            for f in generated {
+                let target = dir.appendingPathComponent(f.name)
+                try f.contents.write(to: target, atomically: true, encoding: .utf8)
+                files.append(ExportFile(url: target, name: f.name))
+            }
+            let bom = dir.appendingPathComponent("\(baseName)-BOM.csv")
+            try BOMExporter.csv(design).write(to: bom, atomically: true, encoding: .utf8)
+            files.append(ExportFile(url: bom, name: bom.lastPathComponent))
+            let cpl = dir.appendingPathComponent("\(baseName)-CPL.csv")
+            try PlacementExporter.csv(design).write(to: cpl, atomically: true, encoding: .utf8)
+            files.append(ExportFile(url: cpl, name: cpl.lastPathComponent))
+
+            let sizeMM = "\(Int(design.board.width.rounded())) × \(Int(design.board.height.rounded())) mm"
+            let readme = """
+            # \(design.name) 下单说明
+
+            - 板框尺寸：\(sizeMM)（\(design.board.isCustomOutline ? "自定义多边形板框" : "圆角 \(design.board.cornerRadius.fixed(1)) mm")）
+            - 铜层数：\(design.rules.activeCopperLayers.count) 层（\(design.rules.activeCopperLayers.map { $0.shortName }.joined(separator: " / "))）
+            - 板厚：1.6 mm（建议）
+            - 最小线宽：\(design.rules.minTrackWidth.fixed(2)) mm / 最小间距：\(design.rules.clearance.fixed(2)) mm / 最小钻孔：\(design.rules.minDrill.fixed(2)) mm
+            - 器件数：\(design.components.count)，走线：\(design.tracks.count) 段，过孔：\(design.vias.count) 个
+            - 铺铜：\(design.pours.count) 块，禁止区域：\(design.keepouts.count) 个，泪滴：\(design.rules.teardropsEnabled ? "已开启" : "未开启")
+            - 表面处理 / 阻焊颜色：请按需要在下单页面选择
+
+            文件清单：
+            - Gerber（RS-274X，mm）：\(generated.filter { $0.name.hasSuffix(".gbr") }.map { $0.name }.joined(separator: "、"))
+            - 钻孔（Excellon 公制）：\(generated.filter { $0.name.hasSuffix(".drl") }.map { $0.name }.joined(separator: "、"))
+            - 贴片 BOM / 坐标：\(baseName)-BOM.csv、\(baseName)-CPL.csv
+
+            提示：本资料包由 SwiftEDA 本地生成（不调用板厂私有下单接口）；投板前请在专业 CAM 工具（如 JLCEDA Pro / Gerber Viewer）中复核。
+            """
+            let readmeURL = dir.appendingPathComponent("下单说明.md")
+            try readme.write(to: readmeURL, atomically: true, encoding: .utf8)
+            files.append(ExportFile(url: readmeURL, name: readmeURL.lastPathComponent))
+
+            exported = ExportBundle(
+                title: "下单资料包已就绪（\(files.count) 个文件）",
+                detail: "Gerber + 钻孔 + BOM + CPL + 下单说明已生成，点下方按钮一次性分享 / 保存。",
+                files: files
+            )
+        } catch {
+            exported = ExportBundle(title: "打包失败", detail: error.localizedDescription, files: [])
         }
     }
 
