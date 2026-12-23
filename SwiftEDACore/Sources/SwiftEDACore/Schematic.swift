@@ -184,6 +184,8 @@ public struct SchematicSyncReport: Equatable, Sendable {
     public var missingFootprints: [String] = []
     public var designOnlyComponents: [String] = []
     public var valueChanges: [String] = []
+
+    public init() {}
 }
 
 public struct ERCIssue: Identifiable, Equatable, Sendable {

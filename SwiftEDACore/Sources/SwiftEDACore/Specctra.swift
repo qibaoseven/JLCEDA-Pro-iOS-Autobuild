@@ -248,6 +248,8 @@ public enum SESImporter {
         public var viasAdded: Int = 0
         public var netsTouched: Int = 0
         public var warnings: [String] = []
+
+        public init() {}
     }
 
     /// 解析 SES 并写入 design（需要 design.board.height 做 y 轴翻转）。
