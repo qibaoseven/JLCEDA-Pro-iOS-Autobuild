@@ -37,6 +37,7 @@ final class EditorViewModel: ObservableObject {
     @Published var diffPairNetB: UUID?
     /// 自动布线进行中标记与最近一次报告。
     @Published var isAutorouting = false
+    @Published var autorouteProgress: String?
     @Published var lastAutorouteReport: String?
     /// 铺铜填充线间距（0 = 实心）。
     @Published var pourHatchSpacing: Double = 0
@@ -632,7 +633,7 @@ final class EditorViewModel: ObservableObject {
         return result
     }
 
-    /// 内置 A* 自动布线（后台线程执行，完成后入撤销栈）。
+    /// OpenRouting 引擎（Swift 版，多轮拆线重布）自动布线：后台线程执行，带进度事件，完成后入撤销栈。
     func runAutoroute() {
         guard !isAutorouting else { return }
         guard !airwires.isEmpty else {
@@ -641,13 +642,32 @@ final class EditorViewModel: ObservableObject {
         }
         let base = design
         isAutorouting = true
-        showToast("自动布线中…（内置 A* 迷宫布线器）")
+        autorouteProgress = "OpenRouting 引擎：准备中…"
+        showToast("OpenRouting 引擎布线中…（多轮拆线重布）")
         Task.detached(priority: .userInitiated) { [weak self] in
             var work = base
-            let report = Autorouter.route(&work)
+            let report = OpenRoutingEngine.route(&work) { event in
+                guard event.event != "net" else { return }
+                let total = event.total.map { "\($0)" } ?? "-"
+                let pct = event.percent.map { String(format: "%.0f%%", $0) } ?? ""
+                let text: String
+                switch event.event {
+                case "stage_start":
+                    text = "第 \(event.pass) 轮布线：待布 \(event.unrouted)/\(total) 条连接"
+                case "pass_end":
+                    text = "第 \(event.pass) 轮完成：已布通 \(pct)，还剩 \(event.unrouted) 条"
+                case "ripup":
+                    text = event.message ?? "拆线重布…"
+                default:
+                    text = event.message ?? "完成"
+                }
+                let label = text
+                Task { @MainActor [weak self] in self?.autorouteProgress = label }
+            }
             await MainActor.run { [weak self] in
                 guard let self else { return }
                 self.isAutorouting = false
+                self.autorouteProgress = nil
                 if report.tracksAdded > 0 || report.viasAdded > 0 {
                     self.pushUndoSnapshot(base)
                     self.design = work

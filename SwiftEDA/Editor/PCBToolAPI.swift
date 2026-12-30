@@ -226,8 +226,8 @@ final class PCBToolAPI {
         ),
         AIToolSpec(
             name: "auto_route",
-            description: "运行内置 A* 自动布线器（顶层/底层 + 过孔换层，八方向，自动避开已有焊盘/走线/禁止区域）。可选 width 指定线宽；返回 report（connections/routed/failed/tracks_added/vias_added/failed_nets），以及布线后的飞线数与 DRC 违规数。",
-            parameters: obj(["width": num("可选。布线线宽 mm，默认规则线宽")])
+            description: "运行 OpenRouting 引擎（Swift 版多轮拆线重布自动布线器：网格 A* + 过孔换层 + 失败连接拆掉挡路走线后重试；Specctra DSN/SES 与外部 OpenRouting/FreeRouting 兼容）。可选 width 指定线宽、passes 指定最大轮数、max_connections 指定连接数上限；返回 report（connections/routed/failed/tracks_added/vias_added/failed_nets），以及布线后的飞线数与 DRC 违规数。",
+            parameters: obj(["width": num("可选。布线线宽 mm，默认规则线宽"), "passes": num("可选。最大布线轮数（含首轮，默认 3）"), "max_connections": num("可选。最多布通的连接数（默认 300）")])
         ),
         AIToolSpec(
             name: "set_layer_count",
@@ -806,9 +806,10 @@ final class PCBToolAPI {
         let width = number(args, "width")
         let maxConnections = Int(number(args, "max_connections") ?? 400)
         var report = AutorouteReport()
-        let changed = model.applyDesignChange("AI: 自动布线") { d in
+        let changed = model.applyDesignChange("AI: OpenRouting 自动布线") { d in
             var work = d
-            report = Autorouter.route(&work, width: width, maxConnections: maxConnections)
+            let passes = max(1, Int(self.number(args, "passes") ?? 3))
+            report = OpenRoutingEngine.route(&work, options: OpenRoutingEngine.Options(maxPasses: passes, maxConnections: maxConnections, width: width))
             d.tracks = work.tracks
             d.vias = work.vias
             d.nets = work.nets

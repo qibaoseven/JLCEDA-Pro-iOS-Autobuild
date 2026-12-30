@@ -87,6 +87,8 @@ public struct Pad: Identifiable, Codable, Equatable, Sendable {
     /// 圆角矩形焊盘的圆角半径（mm）。
     public var cornerRadius: Double
     public var netID: UUID?
+    /// 贴片焊盘是否位于底层（底层器件；通孔焊盘忽略此字段）。
+    public var isBottomSide: Bool
 
     public init(
         id: UUID = UUID(),
@@ -97,7 +99,8 @@ public struct Pad: Identifiable, Codable, Equatable, Sendable {
         isThroughHole: Bool = false,
         drill: Double = 0,
         cornerRadius: Double = 0,
-        netID: UUID? = nil
+        netID: UUID? = nil,
+        isBottomSide: Bool = false
     ) {
         self.id = id
         self.number = number
@@ -108,18 +111,39 @@ public struct Pad: Identifiable, Codable, Equatable, Sendable {
         self.drill = drill
         self.cornerRadius = cornerRadius
         self.netID = netID
+        self.isBottomSide = isBottomSide
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, number, position, size, shape, isThroughHole, drill, cornerRadius, netID, isBottomSide
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        number = try c.decodeIfPresent(String.self, forKey: .number) ?? ""
+        position = try c.decodeIfPresent(Vec2.self, forKey: .position) ?? Vec2(0, 0)
+        size = try c.decodeIfPresent(Size2.self, forKey: .size) ?? Size2(1, 1)
+        shape = try c.decodeIfPresent(PadShape.self, forKey: .shape) ?? .rectangle
+        isThroughHole = try c.decodeIfPresent(Bool.self, forKey: .isThroughHole) ?? false
+        drill = try c.decodeIfPresent(Double.self, forKey: .drill) ?? 0
+        cornerRadius = try c.decodeIfPresent(Double.self, forKey: .cornerRadius) ?? 0
+        netID = try c.decodeIfPresent(UUID.self, forKey: .netID)
+        isBottomSide = try c.decodeIfPresent(Bool.self, forKey: .isBottomSide) ?? false
     }
 
     public var boundingBox: Box { Box(center: position, size: size) }
 
     /// 焊盘出现在哪些铜层上。
     public func copperLayers() -> [LayerID] {
-        isThroughHole ? LayerID.copperLayers : [.topCopper]
+        if isThroughHole { return LayerID.copperLayers }
+        return [isBottomSide ? .bottomCopper : .topCopper]
     }
 
     public func sits(on layer: LayerID) -> Bool {
         guard layer.isCopper else { return false }
-        return isThroughHole || layer == .topCopper
+        if isThroughHole { return true }
+        return layer == (isBottomSide ? .bottomCopper : .topCopper)
     }
 
     /// 命中测试：点是否落在焊盘形状内（tolerance 为外扩容差，mm）。

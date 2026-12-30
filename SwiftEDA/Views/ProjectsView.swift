@@ -85,7 +85,7 @@ struct ProjectsView: View {
                 .environmentObject(settings)
         }
         .fileImporter(isPresented: $showKiCadImporter, allowedContentTypes: [.item], allowsMultipleSelection: false) { result in
-            handleKiCadImport(result)
+            handleImport(result)
         }
         .alert("导入失败", isPresented: Binding(
             get: { importErrorText != nil },
@@ -247,10 +247,10 @@ struct ProjectsView: View {
                         }
                         .frame(width: 48, height: 48)
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("导入 KiCad 工程")
+                            Text("导入工程")
                                 .font(.system(size: 16, weight: .semibold))
                                 .foregroundStyle(Color.edTextPrimary)
-                            Text("选择 .kicad_pcb 文件：解析器件/焊盘/走线/过孔/板框并打开编辑")
+                            Text("支持 KiCad .kicad_pcb、立创EDA 专业版 .epro/.epro2、标准版 .json（自动识别）")
                                 .font(.system(size: 12))
                                 .foregroundStyle(Color.edTextSecondary)
                                 .multilineTextAlignment(.leading)
@@ -412,7 +412,7 @@ struct ProjectsView: View {
 
     // MARK: Actions
 
-    private func handleKiCadImport(_ result: Result<[URL], Error>) {
+    private func handleImport(_ result: Result<[URL], Error>) {
         switch result {
         case .failure(let error):
             importErrorText = error.localizedDescription
@@ -422,12 +422,8 @@ struct ProjectsView: View {
             defer { if accessed { url.stopAccessingSecurityScopedResource() } }
             do {
                 let data = try Data(contentsOf: url)
-                guard let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) else {
-                    importErrorText = "文件不是文本格式，无法解析为 .kicad_pcb"
-                    return
-                }
                 let name = url.deletingPathExtension().lastPathComponent
-                let design = try KiCADImporter.parse(text, name: name.isEmpty ? "KiCad 导入" : name)
+                let design = try Self.importDesign(from: data, name: name.isEmpty ? "导入工程" : name)
                 guard let savedURL = store.create(from: design) else {
                     importErrorText = store.lastError ?? "保存导入的工程失败"
                     return
@@ -437,6 +433,32 @@ struct ProjectsView: View {
                 importErrorText = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
             }
         }
+    }
+
+    /// 自动识别导入格式：KiCad (.kicad_pcb 文本) / 立创EDA 专业版 (.epro/.epro2 ZIP) / 立创EDA 标准版 (.json)。
+    private static func importDesign(from data: Data, name: String) throws -> Design {
+        // 1) 立创EDA 专业版归档：ZIP 内含 .epru
+        if EasyEDAProImporter.isProArchive(data) {
+            return try EasyEDAProImporter.parse(data, name: name).design
+        }
+        // 2) KiCad PCB 文本
+        if let text = String(data: data, encoding: .utf8), looksLikeKiCad(text) {
+            return try KiCADImporter.parse(text, name: name)
+        }
+        // 3) 立创EDA 标准版 JSON（工程对象或单板文档）
+        if let first = data.first, first == 0x7B || first == 0x5B || first == 0x20 || first == 0x0A || first == 0xEF {
+            return try EasyEDAStandardImporter.parse(data, name: name).design
+        }
+        // 4) 兼容无 BOM 的 KiCad latin1
+        if let text = String(data: data, encoding: .isoLatin1), looksLikeKiCad(text) {
+            return try KiCADImporter.parse(text, name: name)
+        }
+        throw EasyEDAImportError.notStandardJSON
+    }
+
+    private static func looksLikeKiCad(_ text: String) -> Bool {
+        let head = text.prefix(400)
+        return head.contains("(kicad_pcb")
     }
 
     private func createProject(from template: TemplateItem) {

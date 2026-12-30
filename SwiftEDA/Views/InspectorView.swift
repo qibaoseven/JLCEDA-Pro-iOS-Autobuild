@@ -251,7 +251,7 @@ struct InspectorView: View {
                 }
             }
 
-            smallLabel("自动布线（内置 A* + OpenRouting DSN/SES）")
+            smallLabel("自动布线（OpenRouting 引擎 · 多轮拆线重布 · DSN/SES 兼容）")
             Button {
                 model.runAutoroute()
             } label: {
@@ -273,6 +273,12 @@ struct InspectorView: View {
             }
             .buttonStyle(.plain)
             .disabled(model.isAutorouting)
+            if model.isAutorouting, let progress = model.autorouteProgress {
+                Text(progress)
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color.edAccentDark)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if let report = model.lastAutorouteReport {
                 Text(report)
                     .font(.system(size: 11))

@@ -12,6 +12,16 @@
 > git show origin/builds/ios:SwiftEDA-unsigned.ipa > SwiftEDA-unsigned.ipa
 > ```
 
+## 0.3.1 更新（OpenRouting 引擎 · 立创EDA 专业版 / 标准版导入）
+
+- **OpenRouting 引擎（Swift 版）**：新增 `OpenRoutingEngine` —— 多轮「布线 → 拆线（rip-up）→ 重布」的板级自动布线器：网格 A* + 过孔换层，首轮后对未布通连接找出挡路走线并拆掉其所属连接、下一轮重新布通，最多 `maxPasses` 轮（默认 3）。「一键自动布线」与 AI 工具 `auto_route`（新增 `passes` 参数）均已切到该引擎，检查器实时显示「第 N 轮 · 已布通 xx% · 还剩 n 条 · 拆线重布」。
+- **与 OpenRouting（FreeRouting CLI）同协议**：进度事件 `OpenRoutingProgressEvent` 与 OpenRouting `--progress` 的 NDJSON 字段一致（`event/stage/pass/total/unrouted/percent/elapsed_seconds/message`，可 `parse` 外部 CLI 日志）；任务通过 Specctra **DSN 导出 / SES 导入**互换（0.3.0 已有）。说明：App 内跑的是纯 Swift 引擎，并非把 Qt 版 FreeRouting 二进制塞进 iOS。
+- **导入立创EDA 专业版**（`.epro` / `.epro2`，ZIP + `.epru` 日志文档）：解析 PCB 文档与被引用封装，导入器件/焊盘/走线/过孔/板框/网络；支持底层贴片焊盘（`Pad.isBottomSide`，`sits(on:)` 按层判定）；用「层压表 LAYER_PHYS」判断真实铜层数，>6 层合并显示；内嵌纯 Swift ZIP + 查表式 DEFLATE 解压（无第三方依赖）。实测官方样例【泰山派1F】金手指核心板：347 器件 / 1963 焊盘 / 12731 段走线 / 1078 过孔 / 400 网络 / 8 层→6 层 / 板框 69.6×30.0 mm。
+- **导入立创EDA 标准版**（`.json` 工程或单板文档）：`LIB~…#@$PAD~…#@$TRACK~…` 封装、`TRACK/VIA/COPPERAREA/ARC…`、`~` 分隔图元全解析，旋转按 LIB 原点施加；1 单位 = 10 mil = 0.254 mm。
+- 首页「导入工程」自动识别 **KiCad `.kicad_pcb` / 立创EDA Pro `.epro` `.epro2` / 立创EDA 标准版 `.json`**。
+- **限制（诚实）**：铺铜 `POUR/FILL/REGION`（Pro）、`COPPERAREA/SOLIDREGION/ARC`（标准版）暂未导入（跳过并计数）；Pro 铜箔圆弧按弦近似；8 层板合并到 6 层且多余内层并入相邻层；ZIP 只支持 store/deflate，不支持加密与 zip64；`.eprj2`（SQLite 离线工程）与 `.eprj3`（文件夹）未支持。
+- 核心库 `swift test` **47 tests, 0 failures**。
+
 ## 0.3.0 更新（原理图/ERC · 覆铜与多层 · 多选编辑 · Gerber 预览/3D/KiCad · AI 流式+截图 · 自动布线）
 
 - **原理图编辑器 + ERC + 同步**（顶栏「原理图」）：点引脚 → 点另一个引脚连导线、拖符号（2.54mm 吸附）、放置符号模板、放网络标签；「由 PCB 生成」一键映射当前器件为符号；**ERC** 检出未连接引脚 / 单引脚网络 / 重复位号 / 缺值 / 悬空导线 / 孤立器件并在画布上圈出；「同步到 PCB」补建缺失器件、更新焊盘网络。
@@ -19,7 +29,7 @@
 - **多选编辑 + 推挤 + 自动布线**：工具坞「框选」拖框多选 + 点按加选；多选检查器支持复制(⌘C)/粘贴(⌘V)/加一份(⌘D)/横竖排×3/3×3 阵列、6 种对齐、水平/垂直等距、水平/垂直翻转、批量删除；走线完成后可选推挤挡路走线；检查器「一键自动布线」运行内置 A*（八方向 + 过孔换层，避开焊盘/走线/禁布区）并报告布通数。
 - **Gerber 预览 / 3D 预览 / KiCad 导入 / 一键下单资料包**：导出面板新增「Gerber 预览」（内置 `GerberParser` 读回各层叠层显示 + 图层开关）、「3D 预览」（SceneKit 板/走线/焊盘/过孔/器件，可旋转）、「一键下单资料包」（Gerber + 钻孔 + BOM + CPL + `下单说明.md` 本地打包分享）；首页新增「导入 KiCad 工程」（选 `.kicad_pcb` 解析器件/焊盘/走线/过孔/板框后直接编辑）。
 - **AI 流式输出 + 画布截图多模态 + 16 个新工具**：OpenAI `stream:true` 与 Anthropic SSE 流式增量刷新气泡；输入栏「附带画布截图」开关（默认开）把当前画布渲染成 PNG 发给视觉模型；`PCBToolAPI` 扩到 **42 个工具**（AI 也能铺铜、加禁布区、加泪滴、差分对、多层、阵列/对齐、原理图/ERC/同步、自动布线、导出 DSN / 导入 SES）。
-- **OpenRouting / 自动布线**：内置 A* 自动布线已可用；同时实现 Specctra **DSN 导出**（`export_dsn`）与 **SES 导入**（`import_ses`）供 OpenRouting（FreeRouting）往返，但**尚未与 OpenRouting-iOS 真机联调**（诚实标注：🚧）。
+- **OpenRouting / 自动布线**：内置 A* 自动布线已可用；同时实现 Specctra **DSN 导出**（`export_dsn`）与 **SES 导入**（`import_ses`）供 OpenRouting（FreeRouting）往返（0.3.1 起自动布线已切到多轮拆线重布的 `OpenRoutingEngine`）。
 - 核心库新增 `BoardFeatures/Schematic/GerberParser/Autorouter/Specctra/KiCADImporter/Design+MultiEdit` 等文件，`swift test` **40 tests, 0 failures**；`formatVersion = 2`（旧工程自动兼容旧格式）。
 
 ## 0.2.0 更新（AI 助手 + 输入增强 + 制造导出）· 历史
@@ -35,7 +45,7 @@
 纯 Swift 编写的 iPad / iPhone 原生 PCB 查看与草图编辑器（SwiftUI + CoreGraphics + PencilKit），
 用作「iOS 上没有嘉立创 EDA 专业版 + Apple Pencil 工作流」这一空白的自研 MVP。
 
-> 状态：**0.3.0**。核心库 `SwiftEDACore` 在 Linux Swift 6.0.3 上真实编译并通过 **40 项单元测试**；
+> 状态：**0.3.1**。核心库 `SwiftEDACore` 在 Linux Swift 6.0.3 上真实编译并通过 **47 项单元测试**；
 > iOS App 层（SwiftUI / UIKit / PencilKit / SceneKit）在 Linux 上仅能做 `swiftc -parse` 语法检查（29 个文件全部通过），
 > 实际 Xcode 编译由 GitHub Actions `macos-latest` 完成（结果与 `.app`/`.ipa` 见 `builds/ios` 分支）。
 

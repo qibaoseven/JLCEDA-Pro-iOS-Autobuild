@@ -1,4 +1,4 @@
-# JLCEDA 专业版（EasyEDA Pro）功能对照矩阵 · SwiftEDA 0.3.0
+# JLCEDA 专业版（EasyEDA Pro）功能对照矩阵 · SwiftEDA 0.3.1
 
 > 目标：**全面对标 JLCEDA 专业版，一个功能不少**；同时"鼠标功能保留、手指能用完整功能、Apple Pencil 更顺手"。
 >
@@ -164,3 +164,15 @@
 3. **层叠与阻抗**：介质厚度、阻抗计算、盲埋孔、蛇形等长 UI。
 4. **导入器**：EasyEDA JSON、Altium；KiCad zone/丝印文字解析。
 5. **AI 自动布线 Agent 编排**、备份一键还原 UI、网络级高亮、DRC 点击定位、ES 面板拖动收起。
+
+---
+
+## 0.3.1 补充（OpenRouting 引擎 · 立创EDA 双版本导入）
+
+| 能力 | 状态 | 说明 |
+| --- | --- | --- |
+| OpenRouting 引擎（Swift 版多轮拆线重布） | ✅ 含简化 | `OpenRoutingEngine`：网格 A* + 过孔换层 + 失败连接拆掉挡路走线所属连接后下一轮重布；默认最多 3 轮；进度事件与 OpenRouting `--progress` NDJSON 同 schema（`OpenRoutingProgressEvent.parse` 可读外部 CLI 日志） |
+| 与 FreeRouting 任务互换 | ✅ | Specctra DSN 导出 + SES 导入（0.3.0 已有）；App 内为纯 Swift 引擎，不是 Qt 版 FreeRouting 二进制（🚧 不把 Qt 塞进 iOS） |
+| 导入立创EDA 专业版 `.epro` / `.epro2` | ✅ 含简化 | ZIP + `.epru` 日志解析；器件/焊盘/走线/过孔/板框/网络；底层贴片焊盘 `isBottomSide`；LAYER_PHYS 判层；>6 层合并；实测 8 层 347 器件样例通过。❌ 暂不导入 POUR/FILL/REGION；ARC 按弦近似 |
+| 导入立创EDA 标准版 `.json` | ✅ 含简化 | LIB/PAD(TRACK)/TRACK/VIA/OUTLINE 解析，1 单位 = 0.254 mm；❌ 暂不导入 ARC/COPPERAREA/SOLIDREGION/HOLE |
+| `.eprj2`（SQLite）/ `.eprj3`（文件夹） | ❌ | 仅支持 `.epro` / `.epro2` 归档与标准版 `.json` 导出文件 |
