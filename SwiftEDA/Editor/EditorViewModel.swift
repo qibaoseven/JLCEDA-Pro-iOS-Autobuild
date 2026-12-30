@@ -942,6 +942,85 @@ final class EditorViewModel: ObservableObject {
         showToast("\(comp.reference) 已顺时针旋转 90°（当前 \(newRotation)°）")
     }
 
+    // MARK: 0.4 新增：自由旋转 / 翻面 / 蛇形等长 / DFM
+
+    /// 当前选中的器件（含多选，去重）。
+    private var selectedComponentIDs: [UUID] {
+        var ids = Array(multiSelection)
+        switch selection {
+        case .component(let id)?: ids.append(id)
+        case .pad(let id, _)?: ids.append(id)
+        default: break
+        }
+        var seen = Set<UUID>()
+        return ids.filter { seen.insert($0).inserted }
+    }
+
+    /// 任意角度旋转选中器件（正数顺时针，负数逆时针）。
+    func rotateSelection(byDegrees degrees: Double) {
+        let ids = selectedComponentIDs
+        guard !ids.isEmpty, abs(degrees) > 1e-6 else { return }
+        let ok = applyDesignChange("旋转器件") { d in
+            for id in ids { d.rotateComponent(id, byDegrees: degrees) }
+        }
+        guard ok else { return }
+        let deg = degrees.rounded()
+        showToast("已旋转 \(deg >= 0 ? "+" : "")\(Int(deg))°（当前 \(Int((design.component(withID: ids[0])?.rotation ?? 0).rounded()))°）")
+    }
+
+    /// 翻转器件到另一面：沿器件中心竖直镜像焊盘，并把焊盘切到顶/底层（顶层 ↔ 底层）。
+    func flipSelectedComponentsSide() {
+        let ids = selectedComponentIDs
+        guard !ids.isEmpty else { return }
+        var flipped = 0
+        let ok = applyDesignChange("翻转器件") { d in
+            for id in ids {
+                guard let idx = d.components.firstIndex(where: { $0.id == id }) else { continue }
+                var c = d.components[idx]
+                let cx = c.position.x
+                for i in c.pads.indices {
+                    c.pads[i].position.x = 2 * cx - c.pads[i].position.x
+                    c.pads[i].isBottomSide.toggle()
+                }
+                d.components[idx] = c
+                flipped += 1
+            }
+        }
+        guard ok, let first = design.component(withID: ids[0]) else { return }
+        let onBottom = first.pads.contains { $0.isBottomSide }
+        showToast("已翻转 \(flipped) 个器件到\(onBottom ? "底层 B.Cu" : "顶层 F.Cu")")
+    }
+
+    /// 对已登记的所有差分对做蛇形等长（自动绕长较短的那根）。
+    func tuneLengths() {
+        guard !design.diffPairs.isEmpty else {
+            showToast("还没有登记差分对：先在「差分对」工具里登记", error: true)
+            return
+        }
+        var added = 0
+        let ok = applyDesignChange("蛇形等长") { d in
+            added = LengthMatchEngine.tuneAll(design: &d)
+        }
+        guard ok else { return }
+        if added > 0 {
+            showToast("已为 \(added) 对差分线添加蛇形绕线")
+        } else {
+            showToast("差分对长度已匹配（容差 0.1mm），无需调整")
+        }
+    }
+
+    // MARK: DFM（可制造性）
+
+    @Published var dfmViolations: [DFMViolation] = []
+    @Published var showDFMSheet = false
+
+    var currentStackup: Stackup { design.rules.effectiveStackup }
+
+    func runDFM() {
+        dfmViolations = DFMEngine.check(design)
+        showDFMSheet = true
+    }
+
     // MARK: Inspector
 
     var inspectorContent: InspectorContent? {
@@ -961,7 +1040,7 @@ final class EditorViewModel: ObservableObject {
                     InfoRow(label: "焊盘", value: "\(c.pads.count) 个"),
                     InfoRow(label: "尺寸", value: String(format: "%.1f × %.1f mm", c.body.width, c.body.height))
                 ],
-                actions: [.rotate, .delete, .deselect]
+                actions: [.rotate, .flipSide, .delete, .deselect]
             )
 
         case .pad(let componentID, let padID):
@@ -976,7 +1055,7 @@ final class EditorViewModel: ObservableObject {
             if p.isThroughHole {
                 rows.insert(InfoRow(label: "钻孔", value: String(format: "⌀ %.2f mm", p.drill)), at: 4)
             }
-            return InspectorContent(kind: "焊盘 \(p.number)", title: "\(c.reference).\(p.number)", accentHex: 0xE3B341, rows: rows, actions: [.rotate, .deselect])
+            return InspectorContent(kind: "焊盘 \(p.number)", title: "\(c.reference).\(p.number)", accentHex: 0xE3B341, rows: rows, actions: [.rotate, .flipSide, .deselect])
 
         case .track(let id):
             guard let t = design.track(withID: id) else { return nil }
@@ -1017,6 +1096,7 @@ final class EditorViewModel: ObservableObject {
     func perform(_ action: InspectorAction) {
         switch action {
         case .rotate: rotateSelection()
+        case .flipSide: flipSelectedComponentsSide()
         case .delete: deleteSelection()
         case .deselect: clearSelection()
         }

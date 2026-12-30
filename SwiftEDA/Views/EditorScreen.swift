@@ -148,6 +148,9 @@ struct EditorScreen: View {
         .sheet(isPresented: $showDRCSheet) {
             DRCSheet(model: model)
         }
+        .sheet(isPresented: $model.showDFMSheet) {
+            DFMSheet(model: model)
+        }
         .sheet(isPresented: $showExportSheet) {
             ExportSheet(design: model.design, url: model.url)
         }

@@ -336,6 +336,7 @@ public enum EasyEDAProImporter {
 
         // ---- 走线 ----
         var rawTracks: [RawTrack] = []
+        var outlineArcPts: [(Double, Double)] = []
         var skipped = 0
         for r in byType["LINE"] ?? [] {
             guard let layer = copperLayer(intValue(r.inner["layerId"])) else {
@@ -365,21 +366,31 @@ public enum EasyEDAProImporter {
                 rawTracks.append(RawTrack(rawLayerId: lid, startX: a.0, startY: a.1, endX: b.0, endY: b.1, width: w, netName: net))
             }
         }
-        // ARC 铜层 → 暂按弦（直线）近似
-        var arcsApproximated = 0
+        // ARC 铜层 → 按圆心角离散成折线；板框层圆弧计入板框点集
+        var arcsTessellated = 0
         for r in byType["ARC"] ?? [] {
-            guard let layer = copperLayer(intValue(r.inner["layerId"])) else { continue }
             let sx = doubleValue(r.inner["startX"]) ?? 0
             let sy = doubleValue(r.inner["startY"]) ?? 0
             let ex = doubleValue(r.inner["endX"]) ?? 0
             let ey = doubleValue(r.inner["endY"]) ?? 0
+            let sweep = doubleValue(r.inner["angle"]) ?? 0
             let w = doubleValue(r.inner["width"]) ?? 0
             let net = (r.inner["netName"] as? String).flatMap { $0.isEmpty ? nil : $0 }
             guard hypot(ex - sx, ey - sy) > 1e-6 else { continue }
-            rawTracks.append(RawTrack(rawLayerId: intValue(r.inner["layerId"]) ?? layer.numberForPro, startX: sx, startY: sy, endX: ex, endY: ey, width: w, netName: net))
-            arcsApproximated += 1
+            let pts = [(sx, sy)] + EasyEDAArc.tessellate(start: (sx, sy), end: (ex, ey), sweepDegrees: sweep)
+            if intValue(r.inner["layerId"]) == outlineId {
+                outlineArcPts.append(contentsOf: pts)
+                continue
+            }
+            guard let lid = intValue(r.inner["layerId"]), copperLayer(lid) != nil else { continue }
+            for i in 0..<(pts.count - 1) {
+                let a = pts[i], b = pts[i + 1]
+                guard hypot(b.0 - a.0, b.1 - a.1) > 1e-6 else { continue }
+                rawTracks.append(RawTrack(rawLayerId: lid, startX: a.0, startY: a.1, endX: b.0, endY: b.1, width: w, netName: net))
+            }
+            arcsTessellated += 1
         }
-        if arcsApproximated > 0 { report.warnings.append("\(arcsApproximated) 段铜箔圆弧按直线弦近似导入") }
+        if arcsTessellated > 0 { report.warnings.append("\(arcsTessellated) 段铜箔圆弧已按圆心角离散为折线") }
 
         // ---- 过孔 ----
         var rawVias: [RawVia] = []
@@ -404,6 +415,7 @@ public enum EasyEDAProImporter {
             outlinePts.append((doubleValue(r.inner["startX"]) ?? 0, doubleValue(r.inner["startY"]) ?? 0))
             outlinePts.append((doubleValue(r.inner["endX"]) ?? 0, doubleValue(r.inner["endY"]) ?? 0))
         }
+        outlinePts.append(contentsOf: outlineArcPts)
         for r in (byType["FILL"] ?? []).filter({ intValue($0.inner["layerId"]) == outlineId }) {
             if let path = r.inner["path"] as? [Any] {
                 for ring in path { if let arr = ring as? [Any] { outlinePts.append(contentsOf: flattenSinglePolygon(arr)) } }
@@ -542,7 +554,60 @@ public enum EasyEDAProImporter {
         }
         design.vias = vias
 
-        let skippedPours = (byType["POUR"]?.count ?? 0) + (byType["FILL"]?.count ?? 0) + (byType["REGION"]?.count ?? 0)
+        // ---- 覆铜 POUR / 实心填充 FILL → CopperPour（含挖空环）----
+        var pours: [CopperPour] = []
+        var pourSkipped = 0
+        func rings(_ any: Any?) -> [[Vec2]] {
+            guard let arr = any as? [Any] else { return [] }
+            return extractPolygons(arr).map { poly in poly.map { Vec2(fx($0.0), fy($0.1)) } }.filter { $0.count >= 3 }
+        }
+        for r in byType["POUR"] ?? [] {
+            guard let layer = copperLayer(intValue(r.inner["layerId"])), let path = r.inner["path"] else { pourSkipped += 1; continue }
+            let rs = rings(path)
+            guard let first = rs.first, abs(Geometry.polygonArea(first)) > 0.001 else { pourSkipped += 1; continue }
+            let outline = Geometry.polygonArea(first) < 0 ? first.reversed() : first
+            let netName = (r.inner["netName"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+            let keepIsland = intValue(r.inner["keepIsland"]) ?? 1
+            pours.append(CopperPour(
+                netID: netName.flatMap { netIDByName[$0] }, layer: layer, outline: Array(outline),
+                clearance: design.rules.clearance, hatchSpacing: 0, hatchWidth: 0.3,
+                priority: intValue(r.inner["order"]) ?? 0,
+                cutouts: Array(rs.dropFirst()), thermalRelief: true, islandRemoval: keepIsland == 1
+            ))
+        }
+        for r in byType["FILL"] ?? [] {
+            guard let layer = copperLayer(intValue(r.inner["layerId"])), let path = r.inner["path"] else { pourSkipped += 1; continue }
+            let rs = rings(path)
+            guard let first = rs.first, abs(Geometry.polygonArea(first)) > 0.001 else { pourSkipped += 1; continue }
+            let outline = Geometry.polygonArea(first) < 0 ? first.reversed() : first
+            let netName = (r.inner["netName"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+            let style = intValue(r.inner["fillStyle"]) ?? 0
+            pours.append(CopperPour(
+                netID: netName.flatMap { netIDByName[$0] }, layer: layer, outline: Array(outline),
+                clearance: design.rules.clearance, hatchSpacing: style == 1 ? 0.5 : 0, hatchWidth: 0.3,
+                priority: 0, cutouts: Array(rs.dropFirst()), thermalRelief: false, islandRemoval: true
+            ))
+        }
+        design.pours = pours
+
+        // ---- 禁止区域 REGION → KeepoutZone ----
+        var keepouts: [KeepoutZone] = []
+        for r in byType["REGION"] ?? [] {
+            guard let path = r.inner["path"] else { continue }
+            let rs = rings(path)
+            guard let outer = rs.first else { continue }
+            let prohibit = (r.inner["prohibitType"] as? [Any] ?? []).compactMap { intValue($0) }
+            let noTracks = prohibit.contains(5) || prohibit.contains(1)
+            let noVias = prohibit.contains(3)
+            let noPours = prohibit.contains(7) || prohibit.contains(4) || prohibit.contains(8) || prohibit.contains(6)
+            let layers: [LayerID] = copperLayer(intValue(r.inner["layerId"])).map { [$0] } ?? []
+            let all = prohibit.isEmpty
+            keepouts.append(KeepoutZone(
+                name: (r.inner["name"] as? String) ?? "禁止区域", outline: outer, layers: layers,
+                noTracks: noTracks || all, noVias: noVias || all, noPours: noPours || all
+            ))
+        }
+        design.keepouts = keepouts
 
         report.components = components.count
         report.pads = padCount
@@ -552,9 +617,11 @@ public enum EasyEDAProImporter {
         report.copperLayers = copperCount
         report.widthMM = widthMM
         report.heightMM = heightMM
-        report.skipped = skippedPours + skipped
-        if skippedPours > 0 {
-            report.warnings.append("\(skippedPours) 个铺铜/填充/禁止区域未导入（当前版本仅导入器件、焊盘、走线、过孔、板框）")
+        report.pours = pours.count
+        report.keepouts = keepouts.count
+        report.skipped = pourSkipped + skipped
+        if pourSkipped > 0 {
+            report.warnings.append("\(pourSkipped) 个铺铜/填充无法解析，已跳过")
         }
         if skipped > 0 {
             report.warnings.append("\(skipped) 个非铜层 LINE 图元已忽略")
@@ -617,10 +684,20 @@ public enum EasyEDAProImporter {
                 let t = s.uppercased()
                 if t == "L" {
                     i += 1
-                } else if t == "ARC" || t == "CARC" {
-                    // x y ARC angle endX endY：angle 与 endXY 已被前/后数字覆盖，这里跳过 angle
+                } else if t == "ARC" {
+                    // 当前点 → ARC, endX, endY, sweepAngle（角度，逆时针为正）
                     i += 1
-                    if i < n, doubleValue(path[i]) != nil { i += 1 }
+                    if i + 2 < n, let ex = doubleValue(path[i]), let ey = doubleValue(path[i + 1]), let sweep = doubleValue(path[i + 2]) {
+                        let start = out.last ?? (ex, ey)
+                        out.append(contentsOf: EasyEDAArc.tessellate(start: start, end: (ex, ey), sweepDegrees: sweep))
+                        i += 3
+                    }
+                } else if t == "CARC" {
+                    i += 1
+                    // 中心圆弧：centerX centerY endX endY，仅取终点兜底
+                    if i + 3 < n, let ex = doubleValue(path[i + 2]), let ey = doubleValue(path[i + 3]) {
+                        out.append((ex, ey)); i += 4
+                    }
                 } else if t == "C" {
                     i += 1
                     // 3 个控制点共 6 个数字
@@ -636,6 +713,26 @@ public enum EasyEDAProImporter {
                 i += 2
             } else {
                 i += 1
+            }
+        }
+        return out
+    }
+
+    /// 展开复杂多边形路径：返回若干环（外环在前、挖空环在后）。
+    static func extractPolygons(_ path: [Any]) -> [[(Double, Double)]] {
+        if path.isEmpty { return [] }
+        // 直接就是单条折线（首元素是数字或 "L"/"ARC" 字符串）
+        if doubleValue(path[0]) != nil {
+            return [flattenPolygonPath(path)]
+        }
+        if let head = path[0] as? String, ["L", "ARC", "CARC", "C"].contains(head.uppercased()) {
+            return [flattenPolygonPath(path)]
+        }
+        var out: [[(Double, Double)]] = []
+        for item in path {
+            if let arr = item as? [Any] {
+                let poly = flattenSinglePolygon(arr)
+                if poly.count >= 3 { out.append(poly) }
             }
         }
         return out

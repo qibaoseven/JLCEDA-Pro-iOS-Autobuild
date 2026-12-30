@@ -112,6 +112,7 @@ struct InfoRow: Identifiable, Equatable {
 
 enum InspectorAction: String, Identifiable {
     case rotate
+    case flipSide
     case delete
     case deselect
 
@@ -120,6 +121,7 @@ enum InspectorAction: String, Identifiable {
     var title: String {
         switch self {
         case .rotate: return "顺时针旋转 90°"
+        case .flipSide: return "翻转到另一面（顶层 ↔ 底层）"
         case .delete: return "删除"
         case .deselect: return "取消选中"
         }
@@ -128,6 +130,7 @@ enum InspectorAction: String, Identifiable {
     var icon: String {
         switch self {
         case .rotate: return "rotate.right"
+        case .flipSide: return "arrow.triangle.2.circlepath"
         case .delete: return "trash"
         case .deselect: return "xmark"
         }

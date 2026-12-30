@@ -431,6 +431,10 @@ public struct DesignRules: Codable, Equatable, Sendable {
     public var teardropsEnabled: Bool
     /// 走线完成时是否启用推挤（推开挡路的不同网络走线）。
     public var pushShoveEnabled: Bool
+    /// 层叠结构（0.4：铜厚/介质厚度/介电常数，用于阻抗估算）。nil 时使用默认 1.6mm 双面板。
+    public var stackup: Stackup?
+    /// 网络类（0.4）：按名称通配符匹配网络，覆盖线宽/间距规则。
+    public var netClasses: [NetClass]
 
     public init(
         trackWidth: Double = 0.3,
@@ -443,7 +447,9 @@ public struct DesignRules: Codable, Equatable, Sendable {
         minDrill: Double = 0.2,
         copperLayerCount: Int = 2,
         teardropsEnabled: Bool = false,
-        pushShoveEnabled: Bool = true
+        pushShoveEnabled: Bool = true,
+        stackup: Stackup? = nil,
+        netClasses: [NetClass] = []
     ) {
         self.trackWidth = trackWidth
         self.clearance = clearance
@@ -456,11 +462,14 @@ public struct DesignRules: Codable, Equatable, Sendable {
         self.copperLayerCount = copperLayerCount
         self.teardropsEnabled = teardropsEnabled
         self.pushShoveEnabled = pushShoveEnabled
+        self.stackup = stackup
+        self.netClasses = netClasses
     }
 
     enum CodingKeys: String, CodingKey {
         case trackWidth, clearance, edgeClearance, viaDiameter, viaDrill, grid, minTrackWidth, minDrill
         case copperLayerCount, teardropsEnabled, pushShoveEnabled
+        case stackup, netClasses
     }
 
     public init(from decoder: Decoder) throws {
@@ -477,6 +486,34 @@ public struct DesignRules: Codable, Equatable, Sendable {
         copperLayerCount = (count == 4 || count == 6) ? count : 2
         teardropsEnabled = try c.decodeIfPresent(Bool.self, forKey: .teardropsEnabled) ?? false
         pushShoveEnabled = try c.decodeIfPresent(Bool.self, forKey: .pushShoveEnabled) ?? true
+        stackup = try c.decodeIfPresent(Stackup.self, forKey: .stackup)
+        netClasses = try c.decodeIfPresent([NetClass].self, forKey: .netClasses) ?? []
+    }
+
+    /// 按网络名匹配网络类（先精确/最长模式优先，后者覆盖）。
+    public func netClass(for netName: String) -> NetClass? {
+        var best: NetClass?
+        var bestScore = -1
+        for nc in netClasses where nc.matches(netName) {
+            let score = nc.patterns.map(\.count).max() ?? 0
+            if score > bestScore { bestScore = score; best = nc }
+        }
+        return best
+    }
+
+    /// 指定网络的走线宽度（网络类优先，否则规则默认）。
+    public func trackWidth(for netName: String) -> Double {
+        netClass(for: netName)?.trackWidth ?? trackWidth
+    }
+
+    /// 指定网络的间距（网络类优先，否则规则默认）。
+    public func clearance(for netName: String) -> Double {
+        max(clearance, netClass(for: netName)?.clearance ?? clearance)
+    }
+
+    /// 当前生效的层叠（未显式设置时按铜层数生成默认叠层）。
+    public var effectiveStackup: Stackup {
+        stackup ?? Stackup.defaultStackup(copperLayers: copperLayerCount)
     }
 
     /// 当前板子实际使用的铜层（按顶到底顺序）。

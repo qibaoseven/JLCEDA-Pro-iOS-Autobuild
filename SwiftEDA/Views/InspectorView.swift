@@ -9,6 +9,7 @@ struct InspectorView: View {
     @ObservedObject var model: EditorViewModel
     let onOpenPartPicker: () -> Void
     let onOpenDRC: () -> Void
+    @State private var freeAngle: Double = 30
 
     var body: some View {
         ScrollView(showsIndicators: false) {
@@ -16,8 +17,11 @@ struct InspectorView: View {
                 if !model.multiSelection.isEmpty && model.selection == nil {
                     multiSelectCard
                 } else if let content = model.inspectorContent {
-                    SelectionCard(content: content) { action in
-                        model.perform(action)
+                    VStack(spacing: 10) {
+                        SelectionCard(content: content) { action in
+                            model.perform(action)
+                        }
+                        if isComponentSelection { componentExtrasCard }
                     }
                 } else {
                     switch model.tool {
@@ -84,6 +88,12 @@ struct InspectorView: View {
                 actionChip("垂直等距", "arrow.up.and.down") { model.distributeSelection(.vertical) }
                 actionChip("水平翻转", "arrow.left.arrow.right") { model.flipSelection(horizontal: true) }
                 actionChip("垂直翻转", "arrow.up.arrow.down") { model.flipSelection(horizontal: false) }
+            }
+
+            smallLabel("0.4 新增：翻面 / 蛇形等长")
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
+                actionChip("翻转顶/底层", "arrow.triangle.2.circlepath") { model.flipSelectedComponentsSide() }
+                actionChip("蛇形等长", "waveform.path") { model.tuneLengths() }
             }
 
             Divider().overlay(Color.white.opacity(0.08))
@@ -286,6 +296,31 @@ struct InspectorView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
+            smallLabel("层叠与阻抗（0.4）")
+            let st = model.currentStackup
+            infoRow("总厚度", String(format: "%.2f mm", st.totalThickness))
+            infoRow("外层介质", String(format: "%.2f mm · εr %.1f", st.topDielectric.height, st.topDielectric.er))
+            infoRow("50Ω 微带线宽", String(format: "%.2f mm（1oz·外层）", ImpedanceEngine.width(forTarget: 50, height: st.topDielectric.height, er: st.topDielectric.er)))
+            if st.layers.count >= 4 {
+                let inner = st.innerDielectric
+                infoRow("50Ω 带状线宽", String(format: "%.2f mm（内层）", ImpedanceEngine.width(forTarget: 50, height: inner.height, er: inner.er, isStripline: true)))
+            }
+
+            smallLabel("网络类（0.4）")
+            if model.design.rules.netClasses.isEmpty {
+                hint("尚未定义网络类。AI 可用 set_net_class 创建（电源/差分/时钟预设）。")
+            } else {
+                ForEach(model.design.rules.netClasses) { nc in
+                    infoRow(nc.name, String(format: "线宽 %.2f · 间距 %.2f mm", nc.trackWidth, nc.clearance))
+                }
+            }
+
+            smallLabel("制造检查 / 等长（0.4）")
+            HStack(spacing: 6) {
+                actionChip("DFM 可制造性检查", "checklist") { model.runDFM() }
+                actionChip("蛇形等长", "waveform.path") { model.tuneLengths() }
+            }
+
             Divider().overlay(Color.white.opacity(0.08))
             statusRow(icon: "square.dashed.inset.filled", tint: Color.edAccent, title: "铺铜", value: "\(model.design.pours.count) 块")
             statusRow(icon: "nosign", tint: Color.edDanger, title: "禁布区", value: "\(model.design.keepouts.count) 个")
@@ -307,6 +342,40 @@ struct InspectorView: View {
             .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.white.opacity(0.07)))
         }
         .buttonStyle(.plain)
+    }
+
+    // MARK: - Component extras (0.4)
+
+    private var isComponentSelection: Bool {
+        switch model.selection {
+        case .component(_)?, .pad(_, _)?: return true
+        default: return false
+        }
+    }
+
+    /// 组件选中时的附加操作：任意角度旋转、翻面、蛇形等长。
+    private var componentExtrasCard: some View {
+        card {
+            cardTitle(icon: "rotate.3d", title: "自由旋转 / 等长")
+            HStack(spacing: 8) {
+                Text("角度")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Color.edTextSecondary)
+                Slider(value: $freeAngle, in: 0...360, step: 5)
+                    .tint(Color.edAccent)
+                Text("\(Int(freeAngle))°")
+                    .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(Color.edTextPrimary)
+                    .frame(width: 40, alignment: .trailing)
+            }
+            HStack(spacing: 6) {
+                actionChip("逆时针 \(Int(freeAngle))°", "rotate.left") { model.rotateSelection(byDegrees: -freeAngle) }
+                actionChip("顺时针 \(Int(freeAngle))°", "rotate.right") { model.rotateSelection(byDegrees: freeAngle) }
+            }
+            actionChip("翻转到另一面（顶 ↔ 底层）", "arrow.triangle.2.circlepath") { model.flipSelectedComponentsSide() }
+            actionChip("蛇形等长（差分对）", "waveform.path") { model.tuneLengths() }
+            hint("任意角度旋转：焊盘位置按角度精确旋转，适合贴片斜放（如 45°）；翻面会把焊盘切到底层并左右镜像。")
+        }
     }
 
     // MARK: - Route options

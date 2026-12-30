@@ -3,6 +3,8 @@
 > 目标：**全面对标 JLCEDA 专业版，一个功能不少**；同时"鼠标功能保留、手指能用完整功能、Apple Pencil 更顺手"。
 >
 > 本文件诚实标注每一项能力的当前状态：✅ 已实现 · 🚧 部分实现（说明差距）· ❌ 尚未实现（说明计划位置）。
+>
+> **0.4.0 更新摘要**：补齐 0.3.x 中「简化」的核心库能力并接入 UI / AI——铺铜挖空多边形 / 热焊盘十字辐条 / 孤岛移除、层叠 Stackup 编辑器数据 + 特征阻抗计算（微带/带状线互算）、网络类 NetClass（预设 + AI 设置 + 自动线宽/间距）、DFM 可制造性检查（设置页/检查器按钮 + `dfm_check`）、差分对蛇形等长（`tuneLengthMatch` UI 按钮 + `tune_length_match` AI 工具）、原理图按网络自动连线、任意角度旋转 / 翻面到底层、备份手动还原 UI（设置页列表一键还原）、立创EDA Pro/Standard 导入补齐 ARC/铺铜/填充/禁布区/机械孔。仍未做的项在下方逐条如实标注 🚧/❌。
 > 0.3.0 是单机纯 Swift 工程：**不依赖任何后端、不调用嘉立创私有接口**，所有数据保存在本机 `Documents/`。
 
 图例：✅ 已实现并可离线使用 · 🚧 可用但有简化/缺口 · ❌ 未实现（后续里程碑）
@@ -26,7 +28,7 @@
 | 工程信息（名称、板框、规则、统计） | ✅ | 检查器「工程概览」+ 板级工具卡 |
 | 自动保存 + 退后台保存 | ✅ | 1.2 s 防抖自动保存 + `scenePhase` 保存 |
 | 多板 / 面板化（拼板） | ❌ | 计划：多 `Design` 组合 + V-Cut/邮票孔面板 |
-| 版本历史 | 🚧 | AI 前自动备份（7 天）+ 撤销 60 步；无按工程历史版本浏览 |
+| 版本历史 | 🚧 | AI 前自动备份（保留 7 天，可设 1–60 天）+ 撤销 60 步 + 设置页手动还原任意备份；无按工程版本历史浏览 |
 | 导入 KiCad `.kicad_pcb` | 🚧 | `KiCADImporter.parse` + 首页「导入 KiCad」：解析网表/footprint 焊盘/segment/via/Edge.Cuts/多边形板框；不解析 zone/rule/文字丝印 |
 | 导入 JLCEDA / EasyEDA JSON、Altium | ❌ | 计划：EasyEDA JSON 适配层 |
 | 导入/导出 `.swifteda` | ✅ | 导出面板「工程文件」；导入走「文件」App 分享打开（计划） |
@@ -37,19 +39,19 @@
 | --- | --- | --- |
 | 原理图绘制（元件、导线、网络标签） | 🚧 | `SchematicEditorScreen`：通用矩形符号、点引脚→点引脚导线、网络标签、放置/删除符号、拖动；无总线/图框/自定义符号绘制 |
 | 原理图 → PCB 同步 | ✅ | `SchematicEngine.sync(schematic:into:)`：补建缺失器件、更新焊盘网络、新建网络；原理图界面「同步到 PCB」 |
-| 原理图生成（PCB → 原理图） | 🚧 | `SchematicEngine.generated(from:)` 按 6 列网格摆放符号；不推断已有走线连接（新生成的原理图只有符号与引脚） |
+| 原理图生成（PCB → 原理图） | ✅ | `SchematicEngine.generated(from:)` 按 6 列网格摆放符号，**并按焊盘 netID 对所有同网络引脚自动连线 + 放网络标签**（0.4）；不解析已有 PCB 走线拓扑（按网络星形/串接连接） |
 | 层次化原理图 / 多图纸 | ❌ | — |
 | PCB 图元：器件、焊盘、走线、过孔、网络 | ✅ | `Component` / `Pad` / `Track` / `Via` / `Net` |
-| 覆铜 / 铺铜（网格、避让） | 🚧 | `CopperPour` + `CopperPourEngine.fillStrokes`（水平扫描线、避开异网络铜箔/禁布区、网格间距/线宽/优先级）；不做孤岛移除/热焊盘/挖空多边形 |
+| 覆铜 / 铺铜（网格、避让） | ✅ | `CopperPour` + `CopperPourEngine.fillStrokes`：水平扫描线、避让异网络铜箔/禁布区、网格间距/线宽/优先级；**0.4 新增挖空多边形（cutouts）、同网络插件焊盘热焊盘十字辐条（thermalRelief）、并查集孤岛移除（islandRemoval，默认开）**；导入的 POUR/FILL 自动开启热焊盘 |
 | 泪滴（Teardrop） | ✅ | `TeardropEngine.generate`，渲染叠加 + Gerber 以 G36/G37 区域输出；开关在检查器「板级工具」 |
 | 丝印（位号、值、自定义文字、图形） | 🚧 | 渲染位号+值+1 脚标记+本体框；不可编辑丝印文字 |
 | 板框任意形状 | 🚧 | `BoardShape.outline` 多边形：命中/DRC 板边/渲染/导出/Gerber 全部支持；UI 仅支持矩形铺铜/手动传入多边形，无画板框手柄编辑器 |
 | 禁止区域（Keepout） | ✅ | 工具坞「禁布区」拖矩形 / `KeepoutZone`（noTracks/noVias/noPours，可按铜层）→ DRC `.keepout` + 自动布线避让 + 铺铜避让 |
 | 尺寸标注 / 文字注释 | 🚧 | 两点测量（mm/mil/Δx/Δy）；不持久化 |
 | 自由绘图批注（Pencil） | ✅ | PencilKit 图层 `design.annotationData`，随工程保存 |
-| 差分对 / 等长布线 | 🚧 | 工具坞「差分对」：自动识别 `_P/_N`、`+/-`、`_DP/_DM` 候选，沿中心线生成两条等距平行走线并登记；`DifferentialPairEngine.meander` 蛇形等长工具在核心库可用，UI 未接入；无阻抗计算 |
+| 差分对 / 等长布线 | ✅ | 工具坞「差分对」：自动识别 `_P/_N`、`+/-`、`_DP/_DM` 候选，沿中心线生成两条等距平行走线并登记；**0.4：`LengthMatchEngine` 蛇形等长接入 UI（选中器件附加卡/多选卡/板级工具「蛇形等长」按钮）与 AI `tune_length_match`，自动绕长较短网络，容差 0.1mm**；阻抗见「层叠管理」 |
 | 多层板（4/6 层） | 🚧 | `copperLayerCount` 2/4/6；内层 In1–In4 可走线/铺铜/导出 Gerber（F_Cu/B_Cu/In1_Cu…）；盲埋孔未做 |
-| 层叠管理（Stackup、介质厚度、阻抗） | ❌ | — |
+| 层叠管理（Stackup、介质厚度、阻抗） | ✅ | `Stackup` + `StackupLayer`（铜厚/介质厚/εr，2/4/6 层默认 1.6mm FR-4，`DesignRules.stackup` 持久化，兼容旧档）；`ImpedanceEngine` 微带/带状线阻抗与「给定目标阻抗求线宽」互算；检查器「板级工具」展示总厚/外层介质/50Ω 外层微带与内层带状线宽，网络类线宽对应阻抗；AI `get_stackup` / `calc_impedance`。UI 为展示 + 预设，尚无逐层自定义介质厚度的图形编辑器 🚧 |
 
 ## 3. 布局编辑
 
@@ -58,13 +60,13 @@
 | 选择 / 多选 / 框选 | ✅ | 点选 + 「框选」工具拖框（相交即选）+ 点按加选/取消 + ⌘A 全选 |
 | 移动（半格吸附、板框约束） | ✅ | 选择工具拖动器件，半格栅格吸附，限制在板框内 |
 | 旋转 90° | ✅ | 检查器 / 右键 / ⌘R / AI |
-| 任意角度旋转 / 翻转到底层 | 🚧 | 数据支持任意 `rotation`；UI 仅 90°；多选支持水平/垂直翻转（交换器件位置） |
+| 任意角度旋转 / 翻转到底层 | ✅ | 0.4：选中器件附加卡带 0–360° 角度滑块（5° 步进）顺/逆时针任意角度旋转，焊盘坐标按角度精确旋转；「翻转到另一面」沿中心竖直镜像焊盘并切换 `isBottomSide`（顶层 ↔ 底层）；AI `rotate_component`（任意 degrees）/ `flip_component`；多选支持水平/垂直翻转与整组翻面 |
 | 删除 + 清理孤立网络 | ✅ | 检查器、Delete 键、右键菜单、多选批量删除、AI 工具 |
 | 复制 / 粘贴 / 多重复制 | ✅ | ⌘C/⌘V/⌘D（剪贴板）、横排/竖排 ×3、3×3 阵列（多选检查器）、AI duplicate_components / array_components |
 | 对齐 / 分布 | ✅ | 左/右/顶/底对齐、水平/垂直居中、水平/垂直等距（≥3 个）、水平/垂直翻转；AI arrange_components |
 | 封装库（内置模板） | ✅ | 10 个模板：R/C 0603、LED 0805、SOIC-8、DIP-8、轴向电阻、径向电容、直插 LED、1×4 排针、2P 电源座 |
 | 封装库（在线 / 用户库 / 导入 IPC-7351） | ❌ | 计划：用户封装编辑器 + JSON 导入 |
-| 网络表 / 网络类（Net Class） | 🚧 | 网络按名称自动创建/继承；无 Net Class 规则 |
+| 网络表 / 网络类（Net Class） | ✅ | 0.4：`NetClass`（名称 + 通配符 patterns + 线宽/间距，最长通配符优先），`NetClass.presets()` 电源/差分/时钟；`DesignRules.netClass(for:)/trackWidth(for:)/clearance(for:)` 持久化；检查器板级工具展示，AI `set_net_class`（创建/更新/删除/action=presets）。走线工具仍用统一线宽滑块（未按网络自动切宽度 🚧） |
 | 3D 预览 | 🚧 | SceneKit `Board3DSheet`：1.6mm 板材、走线、焊盘、过孔、器件盒体，可旋转缩放平移；无真实封装 3D 模型/STEP |
 | BOM / 装配图交互 | 🚧 | BOM CSV + CPL CSV 已可导出并打入下单包；无装配图渲染 |
 
@@ -79,7 +81,7 @@
 | 自动布线 | 🚧 | ① 内置 `Autorouter`（网格 A* 八方向双层 + 过孔换层，避开焊盘/走线/禁布区）✅ 可用；② `DSNExporter`/`SESImporter` 对接 OpenRouting/FreeRouting，未真机联调 |
 | 飞线显示（Ratsnest） | ✅ | 并集 + Prim MST，可开关 |
 | 过孔放置（继承网络） | ✅ | 过孔工具 / AI `add_via` |
-| 差分对 / 长度调节 | 🚧 | 差分对布线 ✅；蛇形等长核心算法有、UI 未接；无等长 DRC |
+| 差分对 / 长度调节 | 🚧 | 差分对布线 ✅；0.4：蛇形等长核心 + UI + AI 已接 ✅；等长偏差仍无 DRC 违规项（🚧） |
 | 布线层切换 | ✅ | 检查器 / ⌘B / 右键菜单 / AI `set_active_layer`（支持内层） |
 | 高亮同网络 | ❌ | 选中对象高亮已做；网络级高亮计划中 |
 
@@ -95,7 +97,7 @@
 | DRC 结果列表 + 画布标记 | ✅ | 顶栏 / 检查器「DRC」→ `DRCSheet` + 画布红圈 |
 | DRC 一键定位 | 🚧 | 列表展示位置；点击居中定位计划中 |
 | 自定义 DRC 规则编辑器 | 🚧 | 设计规则可改（检查器 / AI `set_rules`）；无独立规则表 |
-| 可制造性检查（DFM） | ❌ | — |
+| 可制造性检查（DFM） | ✅ | 0.4：`DFMEngine.check`：板框有效、焊环 ≥0.08mm、最小孔径、焊盘<钻孔、孔壁间距 ≥0.5mm、孔到板边 ≥0.3mm、器件/焊盘越出板框；`DFMSheet` 列表（点按定位到画布）+ 板级工具「DFM 可制造性检查」+ AI `dfm_check` |
 | 电气规则检查（ERC） | 🚧 | `SchematicEngine.runERC`：未连接引脚/单引脚网络/重复位号/缺值/悬空导线/孤立器件；原理图界面 ERC 面板 + 画布标记 + AI `schematic(action=erc)`；无电气规则自定义 |
 
 ## 6. 制造输出
@@ -126,7 +128,7 @@
 | 图像输入（截图问 AI） | ✅ | 输入栏「附带画布截图」开关（默认开）：`BoardSnapshot.renderPNG(1200×840)` → base64；OpenAI `image_url` data URL / Anthropic `image` base64 |
 | 每次发消息前自动备份 PCB | ✅ | 默认开；`prune` + `createBackup(reason:"ai")`，失败中止发送 |
 | 备份保留 7 天 | ✅ | 默认 7 天（1–60 可调） |
-| 一键还原备份（用户手动） | 🚧 | AI `list_backups` + `restore_backup`；设置里可查看备份列表（完整手动恢复 UI 仍待做） |
+| 一键还原备份（用户手动） | ✅ | 0.4：设置页「AI 安全与备份」列出最近 20 份备份（时间/原因/工程名/器件数/走线数/大小），编辑器内打开时每份带「还原」按钮（还原前压入撤销栈可再撤销）与删除；AI `list_backups` + `restore_backup` |
 | 自动布线 Agent | 🚧 | AI 可调用 `auto_route`（内置 A*）或 `export_dsn` → 外部 OpenRouting/FreeRouting → `import_ses`；应用内一键全自动编排未做 |
 
 ## 8. 输入与交互（鼠标 / 触控板 / 手指 / Apple Pencil / 键盘）
@@ -173,6 +175,6 @@
 | --- | --- | --- |
 | OpenRouting 引擎（Swift 版多轮拆线重布） | ✅ 含简化 | `OpenRoutingEngine`：网格 A* + 过孔换层 + 失败连接拆掉挡路走线所属连接后下一轮重布；默认最多 3 轮；进度事件与 OpenRouting `--progress` NDJSON 同 schema（`OpenRoutingProgressEvent.parse` 可读外部 CLI 日志） |
 | 与 FreeRouting 任务互换 | ✅ | Specctra DSN 导出 + SES 导入（0.3.0 已有）；App 内为纯 Swift 引擎，不是 Qt 版 FreeRouting 二进制（🚧 不把 Qt 塞进 iOS） |
-| 导入立创EDA 专业版 `.epro` / `.epro2` | ✅ 含简化 | ZIP + `.epru` 日志解析；器件/焊盘/走线/过孔/板框/网络；底层贴片焊盘 `isBottomSide`；LAYER_PHYS 判层；>6 层合并；实测 8 层 347 器件样例通过。❌ 暂不导入 POUR/FILL/REGION；ARC 按弦近似 |
-| 导入立创EDA 标准版 `.json` | ✅ 含简化 | LIB/PAD(TRACK)/TRACK/VIA/OUTLINE 解析，1 单位 = 0.254 mm；❌ 暂不导入 ARC/COPPERAREA/SOLIDREGION/HOLE |
+| 导入立创EDA 专业版 `.epro` / `.epro2` | ✅ | ZIP + `.epru` 日志解析；器件/焊盘/走线/过孔/板框/网络；底层贴片焊盘 `isBottomSide`；LAYER_PHYS 判层；>6 层合并；实测 8 层 347 器件样例通过。0.4：**ARC/CARC 按角度离散为折线（板框圆弧计入 outlineArcPts）；POUR/FILL→CopperPour（多环首环外其余为挖空、POUR 热焊盘、keepIsland→孤岛移除、FILL 网格样式）；REGION→KeepoutZone（prohibitType 映射禁走线/过孔/铺铜）；报告含 pours/keepouts** |
+| 导入立创EDA 标准版 `.json` | ✅ | LIB/PAD(TRACK)/TRACK/VIA/OUTLINE 解析，1 单位 = 0.254 mm；0.4：**ARC→折线（SVG 弧离散）、COPPERAREA→CopperPour（含挖空环）、SOLIDREGION（实心→铺铜；cutout/npth→禁布区；10/11 层→板框/机械孔）、HOLE→无焊环机械过孔；报告含 pours/keepouts** |
 | `.eprj2`（SQLite）/ `.eprj3`（文件夹） | ❌ | 仅支持 `.epro` / `.epro2` 归档与标准版 `.json` 导出文件 |

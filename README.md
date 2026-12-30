@@ -12,6 +12,21 @@
 > git show origin/builds/ios:SwiftEDA-unsigned.ipa > SwiftEDA-unsigned.ipa
 > ```
 
+## 0.4.0 更新（补齐 0.3.x 中所有「简化」项：铺铜/层叠/网络类/DFM/等长/原理图连线/导入完善）
+
+- **铺铜完整化**：`CopperPour` 新增 `cutouts`（挖空多边形，曲线轮廓首环为外边界、其余环为孔）、`thermalRelief`（同网络插件焊盘生成十字辐条热焊盘，保留 annular gap）、`islandRemoval`（并查集把无同网络锚点的孤岛铺铜整块移除；默认开启）；默认 Codable 兼容旧工程。
+- **层叠 + 特征阻抗**：`Stackup/StackupLayer`（铜厚/介质厚/εr；2/4/6 层默认 1.6mm FR-4，`DesignRules.stackup` 持久化）；`ImpedanceEngine` 微带/带状线阻抗与「目标阻抗→线宽」反算；板级工具显示总厚/外层介质/50Ω 外层微带与内层带状线宽，AI 可用 `get_stackup` / `calc_impedance`。
+- **网络类 NetClass**：名称 + 通配符 patterns + 线宽/间距（最长通配符优先），内置 电源/差分/时钟 预设；`DesignRules.netClass(for:)/trackWidth(for:)/clearance(for:)`；检查器显示，AI 用 `set_net_class` 增删改或 `action=presets`。
+- **DFM 可制造性检查**：`DFMEngine.check` 检焊环 <0.08mm、孔径过小、焊盘小于钻孔、孔壁间距 <0.5mm、孔到板边 <0.3mm、器件/焊盘越界；`DFMSheet`（点按定位到画布）+ 板级工具按钮 + AI `dfm_check`。
+- **蛇形等长接入 UI / AI**：`LengthMatchEngine.tune/tuneAll/skewReport`，选中器件附加卡 / 多选卡 / 板级工具「蛇形等长」按钮自动绕长较短网络（容差 0.1mm）；AI `tune_length_match`。
+- **原理图自动连线**：`SchematicEngine.generated(from:)` 按焊盘 netID 把同网络引脚自动串成导线并加中点网络标签（GND/$ 网络不加标签）。
+- **任意角度旋转 / 翻面到底层**：选中器件附加卡带 0–360° 角度滑块，顺时针/逆时针精确旋转焊盘坐标；「翻转到另一面」沿中心竖直镜像焊盘并切换 `isBottomSide`；AI `rotate_component`（任意 degrees）/ `flip_component`。
+- **备份手动还原 UI**：设置页列出最近 20 份备份，编辑器内打开时可一键「还原」到当前工程（先压入撤销栈可再撤销）或删除。
+- **导入补齐**：立创EDA Pro 支持 ARC/CARC 按角度离散（板框圆弧计入轮廓）、POUR/FILL→CopperPour（多环挖空、热焊盘、keepIsland→孤岛移除、网格填充）、REGION→KeepoutZone（prohibitType 映射）；标准版支持 ARC（SVG 弧离散）、COPPERAREA→铺铜、SOLIDREGION（实心→铺铜 / cutout,npth→禁布区 / 10-11 层→板框机械孔）、HOLE→机械过孔。导入报告含 pours/keepouts 计数。
+- **AI 工具 42 → 48 个**：新增 `flip_component`、`dfm_check`、`get_stackup`、`calc_impedance`、`set_net_class`、`tune_length_match`。
+- 核心库 `swift test` **55 tests, 0 failures**（新增 `Features04Tests` 8 项：阻抗互算往返、默认层叠总厚、网络类匹配与持久化、DFM 检出、铺铜挖空+热焊盘、孤岛移除、原理图自动连线、蛇形等长）。
+- **仍未做（诚实）**：见 [`docs/JLCEDA-PRO-PARITY.md`](docs/JLCEDA-PRO-PARITY.md) 中保留的 🚧/❌（多板拼板、Altium/IPC-2581/ODB++、`.eprj2/.eprj3`、层次化原理图、真实 3D 模型、封装编辑器、盲埋孔、走线中自动打孔、Push&Shove 完整版、高亮同网络、自定义 DRC 规则编辑器、逐层介质厚度图形编辑器、丝印文字编辑、尺寸标注持久化、装配图、Gerber 编辑、钻孔表自定义格式等）。
+
 ## 0.3.1 更新（OpenRouting 引擎 · 立创EDA 专业版 / 标准版导入）
 
 - **OpenRouting 引擎（Swift 版）**：新增 `OpenRoutingEngine` —— 多轮「布线 → 拆线（rip-up）→ 重布」的板级自动布线器：网格 A* + 过孔换层，首轮后对未布通连接找出挡路走线并拆掉其所属连接、下一轮重新布通，最多 `maxPasses` 轮（默认 3）。「一键自动布线」与 AI 工具 `auto_route`（新增 `passes` 参数）均已切到该引擎，检查器实时显示「第 N 轮 · 已布通 xx% · 还剩 n 条 · 拆线重布」。
@@ -45,8 +60,8 @@
 纯 Swift 编写的 iPad / iPhone 原生 PCB 查看与草图编辑器（SwiftUI + CoreGraphics + PencilKit），
 用作「iOS 上没有嘉立创 EDA 专业版 + Apple Pencil 工作流」这一空白的自研 MVP。
 
-> 状态：**0.3.1**。核心库 `SwiftEDACore` 在 Linux Swift 6.0.3 上真实编译并通过 **47 项单元测试**；
-> iOS App 层（SwiftUI / UIKit / PencilKit / SceneKit）在 Linux 上仅能做 `swiftc -parse` 语法检查（29 个文件全部通过），
+> 状态：**0.4.0**。核心库 `SwiftEDACore` 在 Linux Swift 6.0.3 上真实编译并通过 **55 项单元测试**；
+> iOS App 层（SwiftUI / UIKit / PencilKit / SceneKit）在 Linux 上仅能做 `swiftc -parse` 语法检查（30 个文件全部通过），
 > 实际 Xcode 编译由 GitHub Actions `macos-latest` 完成（结果与 `.app`/`.ipa` 见 `builds/ios` 分支）。
 
 ---

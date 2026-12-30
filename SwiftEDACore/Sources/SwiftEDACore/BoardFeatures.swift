@@ -17,6 +17,12 @@ public struct CopperPour: Identifiable, Codable, Equatable, Sendable {
     public var hatchWidth: Double
     /// 优先级（数字大者先填充；暂用于排序显示）。
     public var priority: Int
+    /// 挖空多边形（覆铜内的孔洞，0.4）。
+    public var cutouts: [[Vec2]]
+    /// 热焊盘（同网络通孔焊盘/过孔用十字连接代替全连接，0.4）。
+    public var thermalRelief: Bool
+    /// 孤岛移除（不与任何同网络焊盘/过孔相连的填充块会被丢弃，0.4）。
+    public var islandRemoval: Bool
 
     public init(
         id: UUID = UUID(),
@@ -26,7 +32,10 @@ public struct CopperPour: Identifiable, Codable, Equatable, Sendable {
         clearance: Double = 0.3,
         hatchSpacing: Double = 0,
         hatchWidth: Double = 0.3,
-        priority: Int = 0
+        priority: Int = 0,
+        cutouts: [[Vec2]] = [],
+        thermalRelief: Bool = false,
+        islandRemoval: Bool = true
     ) {
         self.id = id
         self.netID = netID
@@ -36,6 +45,29 @@ public struct CopperPour: Identifiable, Codable, Equatable, Sendable {
         self.hatchSpacing = hatchSpacing
         self.hatchWidth = hatchWidth
         self.priority = priority
+        self.cutouts = cutouts
+        self.thermalRelief = thermalRelief
+        self.islandRemoval = islandRemoval
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, netID, layer, outline, clearance, hatchSpacing, hatchWidth, priority
+        case cutouts, thermalRelief, islandRemoval
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        netID = try c.decodeIfPresent(UUID.self, forKey: .netID)
+        layer = try c.decodeIfPresent(LayerID.self, forKey: .layer) ?? .topCopper
+        outline = try c.decodeIfPresent([Vec2].self, forKey: .outline) ?? []
+        clearance = try c.decodeIfPresent(Double.self, forKey: .clearance) ?? 0.3
+        hatchSpacing = try c.decodeIfPresent(Double.self, forKey: .hatchSpacing) ?? 0
+        hatchWidth = try c.decodeIfPresent(Double.self, forKey: .hatchWidth) ?? 0.3
+        priority = try c.decodeIfPresent(Int.self, forKey: .priority) ?? 0
+        cutouts = try c.decodeIfPresent([[Vec2]].self, forKey: .cutouts) ?? []
+        thermalRelief = try c.decodeIfPresent(Bool.self, forKey: .thermalRelief) ?? false
+        islandRemoval = try c.decodeIfPresent(Bool.self, forKey: .islandRemoval) ?? true
     }
 
     public var isSolid: Bool { hatchSpacing <= 0 }
@@ -82,6 +114,21 @@ public enum CopperPourEngine {
             }
         }
 
+        // 热焊盘：同网络通孔焊盘 / 过孔外圈留出间隙，再用十字辐条连接
+        var thermals: [(center: Vec2, padRadius: Double, gapRadius: Double)] = []
+        if pour.thermalRelief, let net = pour.netID {
+            for v in design.vias where v.netID == net {
+                let padR = v.diameter / 2
+                thermals.append((v.position, padR, padR + max(pour.clearance, 0.2) + w))
+            }
+            for c in design.components {
+                for p in c.pads where p.isThroughHole && p.netID == net && p.sits(on: pour.layer) {
+                    let padR = min(p.size.width, p.size.height) / 2
+                    thermals.append((p.position, padR, padR + max(pour.clearance, 0.2) + w))
+                }
+            }
+        }
+
         var strokes: [PourStroke] = []
         var y = bounds.minY + spacing / 2
         var guardCount = 0
@@ -91,17 +138,116 @@ public enum CopperPourEngine {
             var spans = polygonSpans(pour.outline, atY: y)
             guard !spans.isEmpty else { continue }
 
+            // 挖空多边形
+            for hole in pour.cutouts where hole.count >= 3 {
+                for cut in polygonSpans(hole, atY: y) {
+                    spans = subtract(spans, cut)
+                    if spans.isEmpty { break }
+                }
+                if spans.isEmpty { break }
+            }
+            if spans.isEmpty { continue }
+
             // 扣除障碍（不同网络铜箔 + 禁止区）
             let obstacles = blockedIntervals(design: design, pour: pour, y: y, clearance: clearance)
             for ob in obstacles {
                 spans = subtract(spans, ob)
                 if spans.isEmpty { break }
             }
+            // 热焊盘间隙
+            if !spans.isEmpty {
+                for th in thermals {
+                    let dy = abs(y - th.center.y)
+                    guard dy < th.gapRadius else { continue }
+                    let dx = (th.gapRadius * th.gapRadius - dy * dy).squareRoot()
+                    spans = subtract(spans, (th.center.x - dx, th.center.x + dx))
+                    if spans.isEmpty { break }
+                }
+            }
             for (a, b) in spans where b - a > 0.05 {
                 strokes.append(PourStroke(start: Vec2(a, y), end: Vec2(b, y), width: w, layer: pour.layer, pourID: pour.id, netID: pour.netID))
             }
         }
+
+        // 热焊盘十字辐条
+        if !thermals.isEmpty {
+            let spokeW = max(w * 1.2, 0.2)
+            for th in thermals {
+                let c = th.center
+                let r0 = th.padRadius, r1 = th.gapRadius
+                strokes.append(PourStroke(start: Vec2(c.x + r0, c.y), end: Vec2(c.x + r1, c.y), width: spokeW, layer: pour.layer, pourID: pour.id, netID: pour.netID))
+                strokes.append(PourStroke(start: Vec2(c.x - r0, c.y), end: Vec2(c.x - r1, c.y), width: spokeW, layer: pour.layer, pourID: pour.id, netID: pour.netID))
+                strokes.append(PourStroke(start: Vec2(c.x, c.y + r0), end: Vec2(c.x, c.y + r1), width: spokeW, layer: pour.layer, pourID: pour.id, netID: pour.netID))
+                strokes.append(PourStroke(start: Vec2(c.x, c.y - r0), end: Vec2(c.x, c.y - r1), width: spokeW, layer: pour.layer, pourID: pour.id, netID: pour.netID))
+            }
+        }
+
+        // 孤岛移除
+        if pour.islandRemoval {
+            strokes = removeIslands(design: design, pour: pour, strokes: strokes, spacing: spacing, width: w)
+        }
         return strokes
+    }
+
+    /// 孤岛移除：把填充线按「相邻 + 有重叠」并查集成块，只保留能碰到同网络焊盘/过孔的块。
+    static func removeIslands(design: Design, pour: CopperPour, strokes: [PourStroke], spacing: Double, width: Double) -> [PourStroke] {
+        let n = strokes.count
+        guard n > 0, n <= 2500 else { return strokes }
+        guard let net = pour.netID else { return strokes }
+
+        var anchors: [Vec2] = []
+        for v in design.vias where v.netID == net && v.position.x >= 0 { anchors.append(v.position) }
+        for c in design.components {
+            for p in c.pads where p.netID == net && p.sits(on: pour.layer) { anchors.append(p.position) }
+        }
+        guard !anchors.isEmpty else { return strokes }
+
+        var parent = Array(0..<n)
+        func find(_ x: Int) -> Int {
+            var r = x
+            while parent[r] != r { r = parent[r] }
+            var c = x
+            while parent[c] != c { let nx = parent[c]; parent[c] = r; c = nx }
+            return r
+        }
+        let order = (0..<n).sorted { strokes[$0].start.y < strokes[$1].start.y }
+        let rowTol = spacing * 1.5 + width
+        for ii in 0..<n {
+            let i = order[ii]
+            let si = strokes[i]
+            var jj = ii + 1
+            while jj < n {
+                let j = order[jj]
+                let sj = strokes[j]
+                if sj.start.y - si.start.y > rowTol { break }
+                if sj.start.x <= si.end.x + width && sj.end.x >= si.start.x - width {
+                    let ra = find(i), rb = find(j)
+                    if ra != rb { parent[ra] = rb }
+                }
+                jj += 1
+            }
+        }
+        // 每条锚点找最近的填充线（水平线段点距）
+        let tol = rowTol
+        var anchoredRoots = Set<Int>()
+        for a in anchors {
+            var best = -1
+            var bestD = tol
+            for i in 0..<n {
+                let s = strokes[i]
+                let dy = abs(a.y - s.start.y)
+                if dy > bestD { continue }
+                let dx = max(s.start.x - a.x, 0, a.x - s.end.x)
+                let d = hypot(dx, dy)
+                if d <= bestD { bestD = d; best = i }
+            }
+            if best >= 0 { anchoredRoots.insert(find(best)) }
+        }
+        if anchoredRoots.isEmpty { return [] }
+        var out: [PourStroke] = []
+        out.reserveCapacity(n)
+        for i in 0..<n where anchoredRoots.contains(find(i)) { out.append(strokes[i]) }
+        return out
     }
 
     /// 整块板子所有铺铜的填充线。

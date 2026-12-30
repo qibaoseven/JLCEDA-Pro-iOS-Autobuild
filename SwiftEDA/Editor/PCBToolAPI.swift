@@ -625,6 +625,128 @@ final class PCBToolAPI {
                        "unrouted_airwires_after": model.design.airwires().count,
                        "drc_violation_count": DRCEngine.check(model.design).count])
 
+        case "flip_component":
+            guard let ref = string(args, "reference") else { return fail("缺少 reference") }
+            var side = false
+            var flipped = false
+            model.applyDesignChange("AI: 翻面 \(ref)") { d in
+                guard let idx = d.components.firstIndex(where: { $0.reference.caseInsensitiveCompare(ref) == .orderedSame }) else { return }
+                var c = d.components[idx]
+                let cx = c.position.x
+                for i in c.pads.indices {
+                    c.pads[i].position.x = 2 * cx - c.pads[i].position.x
+                    c.pads[i].isBottomSide.toggle()
+                }
+                d.components[idx] = c
+                side = c.pads.contains { $0.isBottomSide }
+                flipped = true
+            }
+            guard flipped else { return fail("找不到位号为 \(ref) 的器件") }
+            return ok(["flipped": ref, "side": side ? "bottom" : "top"])
+
+        case "dfm_check":
+            let v = DFMEngine.check(model.design)
+            model.dfmViolations = v
+            return ok(["count": v.count, "violations": v.map { ["kind": $0.kind.rawValue, "message": $0.message, "x": round2($0.location.x), "y": round2($0.location.y)] }])
+
+        case "get_stackup":
+            let st = model.design.rules.effectiveStackup
+            let top = st.topDielectric
+            let inner = st.innerDielectric
+            let layers: [[String: Any]] = st.layers.map { l in
+                ["name": l.name, "layer": l.layer?.shortName ?? "", "copper_mm": round3(l.copperThickness), "dielectric_below_mm": round3(l.dielectricBelow), "er": l.er]
+            }
+            var out: [String: Any] = [
+                "layers": layers,
+                "total_thickness_mm": round3(st.totalThickness),
+                "outer_50ohm_width_mm": round3(ImpedanceEngine.width(forTarget: 50, height: top.height, er: top.er)),
+                "outer_50ohm_check_ohm": round2(ImpedanceEngine.microstrip(width: ImpedanceEngine.width(forTarget: 50, height: top.height, er: top.er), height: top.height, er: top.er))
+            ]
+            if st.layers.count >= 4 {
+                out["inner_50ohm_width_mm"] = round3(ImpedanceEngine.width(forTarget: 50, height: inner.height, er: inner.er, isStripline: true))
+            }
+            let classInfo: [[String: Any]] = model.design.rules.netClasses.map { nc in
+                var item: [String: Any] = ["name": nc.name, "patterns": nc.patterns, "track_width": nc.trackWidth ?? 0, "clearance": nc.clearance ?? 0]
+                if let w = nc.trackWidth, let l = st.layers.first {
+                    item["z_ohm_outer"] = round2(ImpedanceEngine.microstrip(width: w, height: l.dielectricBelow, er: l.er))
+                }
+                return item
+            }
+            out["net_classes"] = classInfo
+            return ok(out)
+
+        case "calc_impedance":
+            guard let h = number(args, "height"), h > 0 else { return fail("需要 height > 0") }
+            let er = number(args, "er") ?? 4.3
+            let stripline = bool(args, "stripline") ?? false
+            var out: [String: Any] = ["height": h, "er": er, "stripline": stripline]
+            if let target = number(args, "target_ohm"), target > 0 {
+                let w = ImpedanceEngine.width(forTarget: target, height: h, er: er, isStripline: stripline)
+                out["target_ohm"] = target
+                out["width_mm"] = round3(w)
+                out["check_ohm"] = round2(stripline ? ImpedanceEngine.stripline(width: w, height: h, er: er) : ImpedanceEngine.microstrip(width: w, height: h, er: er))
+            }
+            if let w = number(args, "width"), w > 0 {
+                out["width_mm"] = round3(w)
+                out["z_ohm"] = round2(stripline ? ImpedanceEngine.stripline(width: w, height: h, er: er) : ImpedanceEngine.microstrip(width: w, height: h, er: er))
+            }
+            return out.keys.contains("z_ohm") || out.keys.contains("width_mm") ? ok(out) : fail("需要 target_ohm 或 width 之一")
+
+        case "set_net_class":
+            if (string(args, "action") ?? "").lowercased() == "presets" {
+                let added = model.applyDesignChange("AI: 载入网络类预设") { d in
+                    let presets = NetClass.presets()
+                    var merged = d.rules.netClasses
+                    for p in presets where !merged.contains(where: { $0.name == p.name }) { merged.append(p) }
+                    d.rules.netClasses = merged
+                }
+                guard added else { return fail("载入预设失败") }
+                return ok(["presets": model.design.rules.netClasses.map { ["name": $0.name, "patterns": $0.patterns, "track_width": $0.trackWidth ?? 0, "clearance": $0.clearance ?? 0] as [String: Any] }])
+            }
+            guard let name = string(args, "name"), !name.isEmpty else { return fail("需要 name 或 action=presets") }
+            let removing = bool(args, "remove") ?? false
+            var resultNote = ""
+            let changed = model.applyDesignChange("AI: 网络类 \(name)") { d in
+                if removing {
+                    d.rules.netClasses.removeAll { $0.name == name }
+                    resultNote = "removed"
+                    return
+                }
+                let pats = (args["patterns"] as? [String]) ?? []
+                let w = number(args, "track_width")
+                let cl = number(args, "clearance")
+                if let idx = d.rules.netClasses.firstIndex(where: { $0.name == name }) {
+                    if !pats.isEmpty { d.rules.netClasses[idx].patterns = pats }
+                    if let w { d.rules.netClasses[idx].trackWidth = w }
+                    if let cl { d.rules.netClasses[idx].clearance = cl }
+                    resultNote = "updated"
+                } else {
+                    guard !pats.isEmpty else { resultNote = "missing_patterns"; return }
+                    d.rules.netClasses.append(NetClass(name: name, patterns: pats, trackWidth: w, clearance: cl))
+                    resultNote = "created"
+                }
+            }
+            if resultNote == "missing_patterns" { return fail("新建网络类需要 patterns（通配符列表）") }
+            guard changed else { return fail("网络类未变化") }
+            return ok(["status": resultNote, "name": name, "net_classes": model.design.rules.netClasses.map { $0.name }])
+
+        case "tune_length_match":
+            guard !model.design.diffPairs.isEmpty else { return fail("还没有登记差分对：先用 add_diff_pair 登记") }
+            let tol = number(args, "tolerance") ?? 0.1
+            let before = LengthMatchEngine.skewReport(design: model.design)
+            var added = 0
+            let changed = model.applyDesignChange("AI: 蛇形等长") { d in
+                added = LengthMatchEngine.tuneAll(design: &d, tolerance: tol)
+            }
+            guard changed else { return fail("等长调整未生效") }
+            let after = LengthMatchEngine.skewReport(design: model.design)
+            let pairs: [[String: Any]] = before.enumerated().map { (i, b) in
+                let a = i < after.count ? after[i] : b
+                return ["name": b.name, "length_a_before": round2(b.lengthA), "length_b_before": round2(b.lengthB), "skew_before": round2(b.skew),
+                        "length_a_after": round2(a.lengthA), "length_b_after": round2(a.lengthB), "skew_after": round2(a.skew)]
+            }
+            return ok(["meanders_added": added, "pairs": pairs])
+
         default:
             return fail("未知工具：\(name)")
         }

@@ -8,6 +8,12 @@ struct SettingsView: View {
     @StateObject private var backups = BackupStore.shared
     @AppStorage("editor.allowFingerAnnotation") private var allowFingerAnnotation = true
     @State private var notice: String?
+    /// 从编辑器内打开时传入，用于「一键还原备份到当前工程」。
+    var model: EditorViewModel?
+
+    init(model: EditorViewModel? = nil) {
+        self.model = model
+    }
 
     var body: some View {
         NavigationStack {
@@ -137,6 +143,56 @@ struct SettingsView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
+            if !backups.backups.isEmpty {
+                Text("备份列表（保留最近 \(settings.backupRetentionDays) 天内的 \(backups.backups.count) 份）")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Color.edTextSecondary)
+                    .padding(.top, 2)
+                ForEach(backups.backups.prefix(20)) { item in
+                    HStack(alignment: .center, spacing: 8) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("\(Self.formatted(item.createdAt)) · \(item.reason)")
+                                .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                                .foregroundStyle(Color.edTextPrimary)
+                            Text("\(item.designName) · \(item.componentCount) 器件 · \(item.trackCount) 走线 · \(Self.size(item.sizeBytes))")
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(Color.edTextTertiary)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 4)
+                        if let model {
+                            Button("还原") {
+                                if let d = backups.load(item) {
+                                    model.restoreDesign(d, label: "已从备份还原 \(item.id.prefix(15))")
+                                    notice = "已还原到 \(Self.formatted(item.createdAt)) 的备份（可撤销）"
+                                } else {
+                                    notice = "备份文件损坏，无法还原"
+                                }
+                            }
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(Color.edAccent)
+                            .buttonStyle(.plain)
+                        }
+                        Button(role: .destructive) {
+                            backups.delete(item)
+                        } label: {
+                            Image(systemName: "trash")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(Color.edDanger)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.05)))
+                }
+                if model == nil {
+                    hint("在编辑器的 AI 面板里打开设置，可把任意一份备份一键还原到当前工程（还原前会先压入撤销栈，可再撤销）。")
+                } else {
+                    hint("点「还原」把该备份覆盖到当前工程；还原前当前状态会进撤销栈，点撤销即可回退。")
+                }
+            }
+
             Button(role: .destructive) {
                 backups.removeAll()
                 notice = "已删除全部备份"
@@ -177,7 +233,7 @@ struct SettingsView: View {
     private var aboutSection: some View {
         section(title: "关于", icon: "info.circle") {
             row("名称", "SwiftEDA（JLCEDA Pro iOS 原生重构）")
-            row("版本", "0.2.0 MVP+")
+            row("版本", Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.4.0")
             row("核心库", "SwiftEDACore · 纯 Swift Package")
             row("渲染 / 批注", "CoreGraphics + PencilKit")
             row("AI 接口", "OpenAI Chat Completions / Anthropic Messages")
@@ -265,5 +321,11 @@ struct SettingsView: View {
 
     private static func formatted(_ date: Date) -> String {
         dateFormatter.string(from: date)
+    }
+
+    private static func size(_ bytes: Int) -> String {
+        if bytes >= 1_048_576 { return String(format: "%.1f MB", Double(bytes) / 1_048_576) }
+        if bytes >= 1024 { return String(format: "%.1f KB", Double(bytes) / 1024) }
+        return "\(bytes) B"
     }
 }

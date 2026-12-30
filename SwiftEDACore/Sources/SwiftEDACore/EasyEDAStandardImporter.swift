@@ -122,6 +122,10 @@ public enum EasyEDAStandardImporter {
         var netNames = Set<String>()
         var skipped = 0
         var innerUsed = Set<Int>()
+        // 0.4：铺铜 / 禁止区 / 机械孔
+        var pendingPours: [(outline: [(Double, Double)], layers: [Int], net: String, clearance: Double, hatch: Double, thermal: Bool, island: Bool)] = []
+        var pendingKeepouts: [(outline: [(Double, Double)], layer: Int?, name: String)] = []
+        var holes: [(x: Double, y: Double, r: Double)] = []
 
         func addTrack(layerId: Int, net: String, width: Double, pts: [(Double, Double)], rotateAround origin: (Double, Double)?, angle: Double, rotateAll: Bool) {
             var p = pts
@@ -262,11 +266,49 @@ public enum EasyEDAStandardImporter {
                 ))
 
             case "ARC":
-                skipped += 1
-            case "COPPERAREA", "SOLIDREGION":
-                skipped += 1
+                // width, layer, net, path("M x0 y0 A rx ry rot large sweep x1 y1"), helper, id, locked
+                guard a.count >= 4, let width = d(a[0]), let layer = Int(a[1]) else { skipped += 1; continue }
+                let pts = tessellateSVGArc(a[3])
+                if pts.isEmpty { skipped += 1; continue }
+                addTrack(layerId: layer, net: a[2], width: width, pts: pts, rotateAround: nil, angle: 0, rotateAll: false)
+
+            case "COPPERAREA":
+                // strokeWidth, layer, net, points, clearanceWidth, fillStyle, id, thermal, keepIsland, copperZone
+                guard a.count >= 4, let layer = Int(a[1]) else { skipped += 1; continue }
+                let pts = parsePoints(a[3])
+                guard pts.count >= 3 else { skipped += 1; continue }
+                let clr = d(a[4]) ?? 0.5
+                let style = a.count > 5 ? (Int(a[5]) ?? 0) : 0
+                let thermal = a.count > 7 ? (d(a[7]) ?? 0) > 0 : false
+                let island = a.count > 8 ? (d(a[8]) ?? 1) > 0 : true
+                if !a[2].isEmpty { netNames.insert(a[2]) }
+                pendingPours.append((pts, [layer], a[2], clr, style == 1 ? 0.4 : 0, thermal, island))
+
+            case "SOLIDREGION":
+                // layer, net, path, type("solid"/"cutout"/"npth"), id, ...
+                guard a.count >= 4, let layer = Int(a[0]) else { skipped += 1; continue }
+                let pts = parseSVGPathPolygon(a[2])
+                let kind = a[3].lowercased()
+                guard pts.count >= 3 else { skipped += 1; continue }
+                if kind == "npth" {
+                    pendingKeepouts.append((pts, nil, "机械孔禁布"))
+                } else if kind == "cutout" {
+                    // 挖空：作为禁布区保留（不生成铜）
+                    pendingKeepouts.append((pts, layer, "挖空区"))
+                } else {
+                    if layer == 10 || layer == 11 {
+                        outlinePts.append(contentsOf: pts)
+                    } else if isCopperLayer(layer) {
+                        if !a[1].isEmpty { netNames.insert(a[1]) }
+                        if layer >= 21 { innerUsed.insert(layer) }
+                        pendingPours.append((pts, [layer], a[1], 0.5, 0, false, true))
+                    } else { skipped += 1 }
+                }
+
             case "HOLE":
-                skipped += 1
+                // x, y, radius, id, locked
+                guard a.count >= 3, let x = d(a[0]), let y = d(a[1]), let r = d(a[2]), r > 0 else { skipped += 1; continue }
+                holes.append((x, y, r))
             case "PAD":
                 // 顶层 PAD 仅当作独立焊盘/过孔，跳过
                 skipped += 1
@@ -386,7 +428,37 @@ public enum EasyEDAStandardImporter {
         for v in vias {
             outVias.append(Via(position: Vec2(fx(v.x), fy(v.y)), diameter: max(v.diameter * unit, 0.2), drill: max(v.drill * unit, 0.1), netID: v.netName.flatMap { netIDByName[$0] }))
         }
+        // 机械孔（非金属化）→ 作为无焊环过孔保留位置（DFM 会提示无焊环）
+        for h in holes {
+            outVias.append(Via(position: Vec2(fx(h.x), fy(h.y)), diameter: max(2 * h.r * unit, 0.2), drill: max(2 * h.r * unit, 0.1), netID: nil))
+        }
         design.vias = outVias
+
+        // ---- 铺铜 / 禁止区 ----
+        var pourList: [CopperPour] = []
+        for pp in pendingPours {
+            guard let layerId = pp.layers.first, let layer = copperLayer(layerId) else { continue }
+            let outline = pp.outline.map { Vec2(fx($0.0), fy($0.1)) }
+            guard outline.count >= 3, abs(Geometry.polygonArea(outline)) > 0.001 else { continue }
+            pourList.append(CopperPour(
+                netID: pp.net.isEmpty ? nil : netIDByName[pp.net],
+                layer: layer, outline: Geometry.polygonArea(outline) < 0 ? outline.reversed() : outline,
+                clearance: max(pp.clearance * unit, 0.05),
+                hatchSpacing: pp.hatch > 0 ? pp.hatch * unit : 0, hatchWidth: 0.25,
+                priority: 0, cutouts: [], thermalRelief: pp.thermal, islandRemoval: pp.island
+            ))
+        }
+        design.pours = pourList
+
+        var keepoutList: [KeepoutZone] = []
+        for kp in pendingKeepouts {
+            let outline = kp.outline.map { Vec2(fx($0.0), fy($0.1)) }
+            guard outline.count >= 3 else { continue }
+            var layers: [LayerID] = []
+            if let lid = kp.layer, isCopperLayer(lid), let cl = copperLayer(lid) { layers = [cl] }
+            keepoutList.append(KeepoutZone(name: kp.name, outline: outline, layers: layers, noTracks: true, noVias: true, noPours: true))
+        }
+        design.keepouts = keepoutList
 
         report.components = design.components.count
         report.pads = padCount
@@ -397,11 +469,67 @@ public enum EasyEDAStandardImporter {
         report.widthMM = rawW * unit
         report.heightMM = rawH * unit
         report.skipped = skipped
+        report.pours = pourList.count
+        report.keepouts = keepoutList.count
+        report.vias = outVias.count
         if skipped > 0 {
-            report.warnings.append("\(skipped) 个暂不支持的图元（覆铜区/圆弧/孔等）已跳过")
+            report.warnings.append("\(skipped) 个无法解析的图元已跳过")
         }
         design.nets = nets
         return (design, report)
+    }
+
+    /// 解析 SVG 风格圆弧路径 `M x0 y0 A rx ry rot large sweep x1 y1` 为折线点。
+    static func tessellateSVGArc(_ path: String) -> [(Double, Double)] {
+        let cleaned = path.replacingOccurrences(of: ",", with: " ")
+        let tokens = cleaned.split(whereSeparator: { $0 == " " || $0 == "\n" || $0 == "\t" }).map(String.init)
+        guard tokens.count >= 11, tokens[0].uppercased() == "M", tokens[3].uppercased() == "A",
+              let x0 = Double(tokens[1]), let y0 = Double(tokens[2]),
+              let rxIn = Double(tokens[4]), let ryIn = Double(tokens[5]),
+              let large = Int(tokens[7]), let sweepFlag = Int(tokens[8]),
+              let x1 = Double(tokens[9]), let y1 = Double(tokens[10]) else { return [] }
+        let rx = max(abs(rxIn), 1e-6), ry = max(abs(ryIn), 1e-6)
+        let dx = (x0 - x1) / 2, dy = (y0 - y1) / 2
+        // 单位圆半径修正（若半径过小则放大到刚好容纳弦）
+        let lambda = (dx * dx) / (rx * rx) + (dy * dy) / (ry * ry)
+        let scale = lambda > 1 ? sqrt(lambda) : 1
+        let rxs = rx * scale, rys = ry * scale
+        let num = rxs * rxs * rys * rys - rxs * rxs * dy * dy - rys * rys * dx * dx
+        let den = rxs * rxs * dy * dy + rys * rys * dx * dx
+        var coef = den > 0 ? sqrt(max(0, num / den)) : 0
+        if (large != 0) == (sweepFlag != 0) { coef = -coef }
+        let cxp = coef * (rxs * dy / rys)
+        let cyp = coef * -(rys * dx / rxs)
+        let cx = cxp + (x0 + x1) / 2
+        let cy = cyp + (y0 + y1) / 2
+        let a0 = atan2((y0 - cy) / rys, (x0 - cx) / rxs)
+        let a1 = atan2((y1 - cy) / rys, (x1 - cx) / rxs)
+        var delta = a1 - a0
+        if sweepFlag != 0 && delta < 0 { delta += 2 * .pi }
+        if sweepFlag == 0 && delta > 0 { delta -= 2 * .pi }
+        let steps = max(2, Int(ceil(abs(delta) / (12 * .pi / 180))))
+        var out: [(Double, Double)] = [(x0, y0)]
+        for i in 1...steps {
+            let a = a0 + delta * Double(i) / Double(steps)
+            if i == steps { out.append((x1, y1)) } else { out.append((cx + rxs * cos(a), cy + rys * sin(a))) }
+        }
+        return out
+    }
+
+    /// 解析 `M x y L x y ... Z` 形式路径为多边形点集。
+    static func parseSVGPathPolygon(_ path: String) -> [(Double, Double)] {
+        let cleaned = path.replacingOccurrences(of: ",", with: " ")
+        let tokens = cleaned.split(whereSeparator: { $0 == " " || $0 == "\n" || $0 == "\t" }).map(String.init)
+        var out: [(Double, Double)] = []
+        var i = 0
+        while i < tokens.count {
+            if let x = Double(tokens[i]), i + 1 < tokens.count, let y = Double(tokens[i + 1]) {
+                out.append((x, y)); i += 2
+            } else {
+                i += 1
+            }
+        }
+        return out
     }
 
     static func isCopperLayer(_ id: Int) -> Bool {

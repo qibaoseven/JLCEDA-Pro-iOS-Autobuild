@@ -370,6 +370,28 @@ public enum SchematicEngine {
                 ))
             }
         }
+
+        // 0.4：按 PCB 已有网络（焊盘 netID，含走线/过孔连通后的网络）反推连接，自动生成导线与网络标签
+        let netNameByID = Dictionary(uniqueKeysWithValues: design.nets.map { ($0.id, $0.name) })
+        var netPins: [UUID: [(symbol: Int, pin: String, position: Vec2)]] = [:]
+        for (i, c) in design.components.enumerated() where i < schematic.symbols.count {
+            let sym = schematic.symbols[i]
+            for p in c.pads {
+                guard let netID = p.netID, let pos = sym.pinPosition(p.number) else { continue }
+                netPins[netID, default: []].append((i, p.number, pos))
+            }
+        }
+        for (netID, pins) in netPins.sorted(by: { (netNameByID[$0.key] ?? "") < (netNameByID[$1.key] ?? "") }) where pins.count >= 2 {
+            let anchor = pins[0]
+            for k in 1..<pins.count {
+                let other = pins[k]
+                schematic.wires.append(SchematicWire(start: anchor.position, end: other.position))
+            }
+            if let name = netNameByID[netID], !name.isEmpty, !name.hasPrefix("$") && name != "GND" {
+                let mid = Vec2((anchor.position.x + pins[1].position.x) / 2, (anchor.position.y + pins[1].position.y) / 2)
+                schematic.labels.append(SchematicNetLabel(name: name, position: mid))
+            }
+        }
         return schematic
     }
 

@@ -184,7 +184,7 @@ struct AIChatView: View {
         .presentationDetents([.large])
         .preferredColorScheme(.dark)
         .sheet(isPresented: $showSettings) {
-            SettingsView()
+            SettingsView(model: model)
         }
     }
 
