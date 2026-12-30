@@ -311,7 +311,7 @@ struct InspectorView: View {
                 hint("尚未定义网络类。AI 可用 set_net_class 创建（电源/差分/时钟预设）。")
             } else {
                 ForEach(model.design.rules.netClasses) { nc in
-                    infoRow(nc.name, String(format: "线宽 %.2f · 间距 %.2f mm", nc.trackWidth, nc.clearance))
+                    infoRow(nc.name, String(format: "线宽 %.2f · 间距 %.2f mm", nc.trackWidth ?? 0, nc.clearance ?? 0))
                 }
             }
 

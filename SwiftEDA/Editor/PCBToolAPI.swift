@@ -678,7 +678,7 @@ final class PCBToolAPI {
         case "calc_impedance":
             guard let h = number(args, "height"), h > 0 else { return fail("需要 height > 0") }
             let er = number(args, "er") ?? 4.3
-            let stripline = bool(args, "stripline") ?? false
+            let stripline = (args["stripline"] as? Bool) ?? false
             var out: [String: Any] = ["height": h, "er": er, "stripline": stripline]
             if let target = number(args, "target_ohm"), target > 0 {
                 let w = ImpedanceEngine.width(forTarget: target, height: h, er: er, isStripline: stripline)
@@ -704,7 +704,7 @@ final class PCBToolAPI {
                 return ok(["presets": model.design.rules.netClasses.map { ["name": $0.name, "patterns": $0.patterns, "track_width": $0.trackWidth ?? 0, "clearance": $0.clearance ?? 0] as [String: Any] }])
             }
             guard let name = string(args, "name"), !name.isEmpty else { return fail("需要 name 或 action=presets") }
-            let removing = bool(args, "remove") ?? false
+            let removing = (args["remove"] as? Bool) ?? false
             var resultNote = ""
             let changed = model.applyDesignChange("AI: 网络类 \(name)") { d in
                 if removing {
