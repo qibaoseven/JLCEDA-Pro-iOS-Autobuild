@@ -64,9 +64,9 @@ jobs:
           set +e
           APP="build/DerivedData/Build/Products/Release-iphoneos/SwiftEDA.app"
           if [ -d "$APP" ]; then
-            mkdir -p ci-out/payload
-            cp -R "$APP" ci-out/payload/
-            ( cd ci-out && zip -qry SwiftEDA-unsigned.ipa payload && zip -qry SwiftEDA-app.zip payload/SwiftEDA.app )
+            mkdir -p ci-out/Payload
+            cp -R "$APP" ci-out/Payload/
+            ( cd ci-out && zip -qry SwiftEDA-unsigned.ipa Payload && zip -qry SwiftEDA-app.zip Payload/SwiftEDA.app )
             echo "app_found=1" > ci-out/meta.txt
           else
             echo "app_found=0" > ci-out/meta.txt

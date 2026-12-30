@@ -2,7 +2,7 @@
 
 > 纯 Swift（SwiftUI + CoreGraphics + PencilKit）的 iPad/iPhone PCB 设计工具，目标是做 JLCEDA 专业版的 iOS 原生替代。
 >
-> **CI**：每次 push 由 GitHub Actions（`macos-latest`）编译**未签名** `.app`，套上 `payload/` 目录压成 `SwiftEDA-unsigned.ipa`，并把完整构建日志与产物推到独立分支 **`builds/ios`**（Actions 日志需要登录才能看，分支产物用 git 就能取）。
+> **CI**：每次 push 由 GitHub Actions（`macos-latest`）编译**未签名** `.app`，套上 `Payload/` 目录压成 `SwiftEDA-unsigned.ipa`（注意大写 P，iOS 安装器要求），并把完整构建日志与产物推到独立分支 **`builds/ios`**（Actions 日志需要登录才能看，分支产物用 git 就能取）。
 >
 > ```bash
 > git fetch origin builds/ios
