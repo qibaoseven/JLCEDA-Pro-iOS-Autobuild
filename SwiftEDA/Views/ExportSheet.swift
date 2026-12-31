@@ -213,10 +213,10 @@ struct ExportSheet: View {
 
     // MARK: 0.5 新增导出 / 导入
 
-    private func handleGerberImport(_ result: Result<[URL], Error>) {
+    private func handleGerberImport(_ result: Result<URL, Error>) {
         guard let model else { return }
         do {
-            guard let url = try result.get().first else { return }
+            let url = try result.get()
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
             let data = try Data(contentsOf: url)

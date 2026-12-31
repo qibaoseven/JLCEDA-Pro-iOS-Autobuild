@@ -1315,7 +1315,14 @@ final class EditorViewModel: ObservableObject {
 
     /// 当前选中对象所属网络高亮切换。
     func toggleHighlightForSelection() {
-        let id = netID(for: selection)
+        let id: UUID?
+        switch selection {
+        case .pad(let cid, let pid)?: id = design.component(withID: cid)?.pad(withID: pid)?.netID
+        case .track(let tid)?: id = design.track(withID: tid)?.netID
+        case .via(let vid)?: id = design.via(withID: vid)?.netID
+        case .component(let cid)?: id = design.component(withID: cid)?.pads.compactMap(\.netID).first
+        default: id = nil
+        }
         if let id {
             toggleHighlight(netID: id)
         } else {
@@ -1475,8 +1482,8 @@ final class EditorViewModel: ObservableObject {
     }
 
     static func loadUserFootprints() {
-        guard let data = try? Data(contentsOf: userFootprintFile),
-              let list = FootprintJSON.decodeList(data) else { return }
+        guard let data = try? Data(contentsOf: userFootprintFile) else { return }
+        let list = FootprintJSON.decodeList(data)
         for t in list { FootprintLibrary.registerUser(t) }
     }
 
@@ -1495,7 +1502,11 @@ final class EditorViewModel: ObservableObject {
     }
 
     func importUserFootprints(json: String) throws {
-        guard let data = json.data(using: .utf8), let list = FootprintJSON.decodeList(data), !list.isEmpty else {
+        guard let data = json.data(using: .utf8) else {
+            throw NSError(domain: "Footprint", code: 1, userInfo: [NSLocalizedDescriptionKey: "JSON 中没有有效的封装模板"])
+        }
+        let list = FootprintJSON.decodeList(data)
+        guard !list.isEmpty else {
             throw NSError(domain: "Footprint", code: 1, userInfo: [NSLocalizedDescriptionKey: "JSON 中没有有效的封装模板"])
         }
         for t in list {
