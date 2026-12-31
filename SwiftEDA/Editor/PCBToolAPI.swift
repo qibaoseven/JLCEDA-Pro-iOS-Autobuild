@@ -316,6 +316,165 @@ final class PCBToolAPI {
             name: "import_ses",
             description: "导入 Specctra SES 会话文件（OpenRouting / FreeRouting 的布线结果），把其中的走线与过孔写入当前 PCB。传 text（SES 文本内容）或 file（SES 文件绝对路径）。",
             parameters: obj(["text": str("SES 文本内容"), "file": str("SES 文件绝对路径")])
+        ),
+        // ---- 0.5 新增：文字 / 标注 / 盲埋孔 / 自定义规则 / 拼板 / 板框 / 封装库 / 高级导出 ----
+        AIToolSpec(
+            name: "add_text",
+            description: "在板子上添加丝印文字（BoardText，随工程保存并渲染/导出）。text 为文字内容，x/y 为中心坐标 mm，size 字高 mm（默认 1.5），layer 为 F.SilkS（默认）或 B.SilkS。",
+            parameters: obj([
+                "text": str("文字内容"), "x": num("X mm"), "y": num("Y mm"),
+                "size": num("可选。字高 mm，默认 1.5"),
+                "layer": str("可选。丝印层", enumValues: ["F.SilkS", "B.SilkS"])
+            ], required: ["text", "x", "y"])
+        ),
+        AIToolSpec(
+            name: "add_dimension",
+            description: "添加持久化的尺寸标注（两点 + 垂直偏移），随工程保存并渲染/导出；x1,y1 为起点，x2,y2 为终点，offset 为尺寸线偏移 mm（默认 3）。",
+            parameters: obj(["x1": num("起点 X"), "y1": num("起点 Y"), "x2": num("终点 X"), "y2": num("终点 Y"), "offset": num("可选。偏移 mm，默认 3")], required: ["x1", "y1", "x2", "y2"])
+        ),
+        AIToolSpec(
+            name: "add_blind_via",
+            description: "添加盲孔/埋孔：x/y 坐标 mm，from_layer/to_layer 为起止铜层（F.Cu / In1.Cu / In2.Cu / In3.Cu / In4.Cu / B.Cu），net 可选，diameter/drill 默认规则值。",
+            parameters: obj([
+                "x": num("X mm"), "y": num("Y mm"),
+                "from_layer": str("起始铜层"), "to_layer": str("终止铜层"),
+                "net": str("可选。网络名"), "diameter": num("可选。外径"), "drill": num("可选。钻孔")
+            ], required: ["x", "y", "from_layer", "to_layer"])
+        ),
+        AIToolSpec(
+            name: "list_drc_rules",
+            description: "列出当前自定义 DRC 规则、ERC 规则开关与自动打孔/差分等长容差设置。",
+            parameters: obj([:])
+        ),
+        AIToolSpec(
+            name: "add_drc_rule",
+            description: "新增一条自定义 DRC 规则。kind 可选 minTrackWidth/maxTrackWidth/minClearance/minViaDiameter/minViaDrill/minAnnularRing/minEdgeClearance/minHoleSpacing；value 为阈值 mm；net_pattern 可选（如 VCC*）；enabled 默认 true。",
+            parameters: obj([
+                "name": str("规则名称"), "kind": str("规则类型", enumValues: ["minTrackWidth", "maxTrackWidth", "minClearance", "minViaDiameter", "minViaDrill", "minAnnularRing", "minEdgeClearance", "minHoleSpacing"]),
+                "value": num("阈值 mm"), "net_pattern": str("可选。网络通配符"),
+                "enabled": bool("可选。是否启用，默认 true")
+            ], required: ["name", "kind", "value"])
+        ),
+        AIToolSpec(
+            name: "update_drc_rule",
+            description: "修改/删除自定义 DRC 规则：按 name 或 id 匹配；可改 value、enabled、net_pattern，delete=true 时删除该规则。",
+            parameters: obj([
+                "name": str("规则名称"), "id": str("规则 UUID（可选）"),
+                "value": num("可选。新阈值"), "enabled": bool("可选。是否启用"),
+                "net_pattern": str("可选。新网络通配符，空字符串表示清除限制"),
+                "delete": bool("可选。true 删除")
+            ])
+        ),
+        AIToolSpec(
+            name: "set_erc_rules",
+            description: "设置 ERC 检查项开关（未传的项保持不变）。",
+            parameters: obj([
+                "check_unconnected_pins": bool("未连接引脚"), "check_single_pin_nets": bool("单引脚网络"),
+                "check_duplicate_references": bool("位号重复"), "check_missing_values": bool("缺值"),
+                "check_floating_wires": bool("悬空导线")
+            ])
+        ),
+        AIToolSpec(
+            name: "set_auto_via",
+            description: "开启/关闭交互式走线遇阻挡自动打孔换层（对应设置里的开关，默认开）。",
+            parameters: obj(["enabled": bool("是否开启")], required: ["enabled"])
+        ),
+        AIToolSpec(
+            name: "highlight_net",
+            description: "高亮指定网络（同网络焊盘/走线/过孔），不传 net 或 clear=true 取消高亮。",
+            parameters: obj(["net": str("网络名"), "clear": bool("可选。true 清除高亮")])
+        ),
+        AIToolSpec(
+            name: "panelize",
+            description: "把当前单板拼成 columns×rows 面板（位号自动加 _行列 后缀），可选 gap 间距 mm、vcut 分板线、stamp_holes 邮票孔、stamp_hole_diameter、stamp_hole_pitch。整板替换当前工程，可撤销。",
+            parameters: obj([
+                "columns": num("列数"), "rows": num("行数"), "gap": num("可选。间距 mm，默认 2"),
+                "vcut": bool("可选。V-Cut，默认 true"), "stamp_holes": bool("可选。邮票孔，默认 false"),
+                "stamp_hole_diameter": num("可选。邮票孔直径"), "stamp_hole_pitch": num("可选。邮票孔间距")
+            ], required: ["columns", "rows"])
+        ),
+        AIToolSpec(
+            name: "board_outline",
+            description: "读写板框：action=get 返回当前轮廓；action=set 用 vertices=[[x,y],...]（≥3 点）设置多边形板框并自动更新板尺寸；action=reset_rect 恢复圆角矩形（可传 width/height/corner_radius）；action=move_vertex 移动第 index 个顶点（x,y）；action=add_vertex 在第 index 条边后插入顶点（x,y）；action=delete_vertex 删除第 index 个顶点。",
+            parameters: obj([
+                "action": str("动作", enumValues: ["get", "set", "reset_rect", "move_vertex", "add_vertex", "delete_vertex"]),
+                "vertices": arr("多边形顶点 [[x,y],...]", items: ["type": "array", "items": ["type": "number"]]),
+                "index": num("顶点/边下标"), "x": num("X mm"), "y": num("Y mm"),
+                "width": num("可选。矩形宽"), "height": num("可选。矩形高"), "corner_radius": num("可选。圆角")
+            ], required: ["action"])
+        ),
+        AIToolSpec(
+            name: "set_stackup",
+            description: "设置层叠：layers 数组，每项 {name, layer?, copper_thickness, dielectric_below, er}；铜层数自动取 layers.count。传 reset=true 恢复默认 1.6mm 层叠。",
+            parameters: obj([
+                "reset": bool("可选。true 恢复默认层叠"),
+                "layers": arr("层叠数组 [{name, layer, copper_thickness, dielectric_below, er}]", items: ["type": "object"])
+            ])
+        ),
+        AIToolSpec(
+            name: "register_footprint",
+            description: "创建/覆盖用户封装并持久化：id/name/prefix/footprint/width/height 与 pads（[{number,x,y,width,height,shape,through_hole,drill}]，shape 可选 rectangle/roundRect/circle/oval）。",
+            parameters: obj([
+                "id": str("唯一 id"), "name": str("名称"), "prefix": str("位号前缀，默认 U"),
+                "footprint": str("封装名"), "width": num("本体宽"), "height": num("本体高"),
+                "category": str("可选。分类，默认 自定义"), "default_value": str("可选。默认值"),
+                "pads": arr("焊盘数组 [{number,x,y,width,height,shape,through_hole,drill}]", items: ["type": "object"])
+            ], required: ["id", "name", "width", "height", "pads"])
+        ),
+        AIToolSpec(
+            name: "delete_footprint",
+            description: "删除用户封装模板（自定义库，按 id）。",
+            parameters: obj(["id": str("模板 id")], required: ["id"])
+        ),
+        AIToolSpec(
+            name: "import_footprints_json",
+            description: "导入用户封装 JSON（FootprintJSON 列表格式）；export_footprints_json 可查看当前用户库 JSON。",
+            parameters: obj(["json": str("封装 JSON 文本")], required: ["json"])
+        ),
+        AIToolSpec(
+            name: "export_footprints_json",
+            description: "导出当前用户封装库为 JSON 文本。",
+            parameters: obj([:])
+        ),
+        AIToolSpec(
+            name: "import_gerber",
+            description: "导入 Gerber RS-274X 文本到指定铜层：传 text 或 file（绝对路径），layer 默认当前层。走线/焊盘/区域会转换为可编辑对象并可撤销。",
+            parameters: obj(["text": str("Gerber 文本"), "file": str("Gerber 文件绝对路径"), "layer": str("目标铜层，如 F.Cu/B.Cu/In1.Cu")])
+        ),
+        AIToolSpec(
+            name: "auto_flow",
+            description: "一键 0.5 自动流程：载入网络类预设 → 自动识别并登记差分对 → OpenRouting 自动布线 → 蛇形等长 → DRC/DFM 统计；返回 summary 与步骤。",
+            parameters: obj([:])
+        ),
+        AIToolSpec(
+            name: "export_step",
+            description: "导出 STEP 3D 模型（ISO-10303-21，板+器件盒体）到导出目录并返回文件信息。",
+            parameters: obj([:])
+        ),
+        AIToolSpec(
+            name: "export_ipc2581",
+            description: "导出 IPC-2581 XML 数字制造包到导出目录并返回文件信息。",
+            parameters: obj([:])
+        ),
+        AIToolSpec(
+            name: "export_odb",
+            description: "导出 ODB++ 最小完备目录（misc/info、matrix/matrix、steps/pcb/*、layers/*/features、drill、netlist）到导出目录，返回文件列表。",
+            parameters: obj([:])
+        ),
+        AIToolSpec(
+            name: "export_drill_table",
+            description: "导出钻孔表：format 可选 markdown / csv / tsv / html / json（默认 markdown），返回文件与内容预览。",
+            parameters: obj(["format": str("格式", enumValues: ["markdown", "csv", "tsv", "html", "json"])])
+        ),
+        AIToolSpec(
+            name: "export_assembly_svg",
+            description: "导出顶/底层装配图 SVG（板框+器件+焊盘+位号），返回文件与预览。",
+            parameters: obj([:])
+        ),
+        AIToolSpec(
+            name: "version",
+            description: "版本历史：action=snapshot 立即快照当前工程；action=list 列出快照（id/时间/器件数/走线数）；action=restore 按 id 还原到快照；action=clean 清空历史。",
+            parameters: obj(["action": str("动作", enumValues: ["snapshot", "list", "restore", "clean"]), "id": str("快照 id（restore 用）")], required: ["action"])
         )
     ]
 
@@ -747,6 +906,239 @@ final class PCBToolAPI {
             }
             return ok(["meanders_added": added, "pairs": pairs])
 
+        case "add_text":
+            guard let text = string(args, "text"), let x = number(args, "x"), let y = number(args, "y") else { return fail("缺少 text/x/y") }
+            let size = number(args, "size") ?? 1.5
+            let layer: LayerID = (string(args, "layer")?.lowercased().contains("b.") ?? false) ? .bottomSilk : .topSilk
+            let okChange = model.applyDesignChange("AI: 添加丝印文字") { d in
+                d.texts.append(BoardText(text: text, position: Vec2(x, y), size: size, layer: layer))
+            }
+            return okChange ? ok(["added": text, "x": x, "y": y, "size": size, "layer": layer.shortName, "texts": model.design.texts.count]) : fail("添加失败")
+
+        case "add_dimension":
+            guard let x1 = number(args, "x1"), let y1 = number(args, "y1"), let x2 = number(args, "x2"), let y2 = number(args, "y2") else { return fail("缺少 x1/y1/x2/y2") }
+            let offset = number(args, "offset") ?? 3.0
+            let start = Vec2(x1, y1), end = Vec2(x2, y2)
+            let okChange = model.applyDesignChange("AI: 添加尺寸标注") { d in
+                d.dimensions.append(DimensionAnnotation(start: start, end: end, offset: offset))
+            }
+            return okChange ? ok(["distance_mm": round2(start.distance(to: end)), "offset": offset, "dimensions": model.design.dimensions.count]) : fail("添加失败")
+
+        case "add_blind_via":
+            guard let x = number(args, "x"), let y = number(args, "y"),
+                  let from = parseCopperLayer(string(args, "from_layer")), let to = parseCopperLayer(string(args, "to_layer")) else {
+                return fail("缺少 x/y/from_layer/to_layer（铜层名如 F.Cu、In1.Cu、B.Cu）")
+            }
+            guard from != to else { return fail("起止层不能相同") }
+            let okChange = model.applyDesignChange("AI: 添加盲埋孔") { d in
+                let netID = self.resolveNetID(string(args, "net"), in: &d)
+                let v = Via(position: Vec2(x, y), diameter: number(args, "diameter") ?? d.rules.viaDiameter,
+                            drill: number(args, "drill") ?? d.rules.viaDrill, netID: netID ?? d.netID(at: Vec2(x, y), tolerance: 0.05),
+                            spanStart: from, spanEnd: to)
+                d.vias.append(v)
+            }
+            return okChange ? ok(["via_span": "\(from.shortName) ↔ \(to.shortName)", "vias": model.design.vias.count]) : fail("添加失败")
+
+        case "list_drc_rules":
+            let r = model.design.rules
+            return ok([
+                "custom_rules": r.customRules.map { rule -> [String: Any] in
+                    ["id": rule.id.uuidString, "name": rule.name, "kind": rule.kind.rawValue, "value": rule.value, "net_pattern": rule.netPattern ?? NSNull(), "enabled": rule.enabled]
+                },
+                "erc_rules": [
+                    "check_unconnected_pins": r.ercRules.checkUnconnectedPins, "check_single_pin_nets": r.ercRules.checkSinglePinNets,
+                    "check_duplicate_references": r.ercRules.checkDuplicateReferences, "check_missing_values": r.ercRules.checkMissingValues,
+                    "check_floating_wires": r.ercRules.checkFloatingWires
+                ],
+                "auto_via_enabled": r.autoViaEnabled,
+                "diff_pair_max_skew": r.diffPairMaxSkew
+            ])
+
+        case "add_drc_rule":
+            guard let name = string(args, "name"), let kindRaw = string(args, "kind"), let kind = DRCRule.Kind(rawValue: kindRaw), let value = number(args, "value") else {
+                return fail("缺少 name/kind/value，kind 用 list_drc_rules 或工具说明中的枚举")
+            }
+            let rule = DRCRule(name: name, kind: kind, value: value, netPattern: string(args, "net_pattern"), enabled: (args["enabled"] as? Bool) ?? true)
+            let changed = model.applyDesignChange("AI: 添加自定义 DRC 规则") { d in d.rules.customRules.append(rule) }
+            return changed ? ok(["id": rule.id.uuidString, "name": name, "kind": kindRaw, "value": value, "rules": model.design.rules.customRules.count]) : fail("添加失败")
+
+        case "update_drc_rule":
+            guard let matched = matchCustomRule(args, in: model.design) else { return fail("找不到匹配的 DRC 规则（用 name 或 id）") }
+            let deleteIt = (args["delete"] as? Bool) ?? false
+            let changed = model.applyDesignChange("AI: 修改自定义 DRC 规则") { d in
+                if deleteIt {
+                    d.rules.customRules.removeAll { $0.id == matched.id }
+                } else if let i = d.rules.customRules.firstIndex(where: { $0.id == matched.id }) {
+                    if let v = number(args, "value") { d.rules.customRules[i].value = v }
+                    if let e = args["enabled"] as? Bool { d.rules.customRules[i].enabled = e }
+                    if let p = string(args, "net_pattern") { d.rules.customRules[i].netPattern = p.isEmpty ? nil : p }
+                }
+            }
+            return changed ? ok(["updated": deleteIt ? "deleted" : "modified", "rules": model.design.rules.customRules.count]) : fail("规则未变化")
+
+        case "set_erc_rules":
+            let changed = model.applyDesignChange("AI: 设置 ERC 规则") { d in
+                if let v = args["check_unconnected_pins"] as? Bool { d.rules.ercRules.checkUnconnectedPins = v }
+                if let v = args["check_single_pin_nets"] as? Bool { d.rules.ercRules.checkSinglePinNets = v }
+                if let v = args["check_duplicate_references"] as? Bool { d.rules.ercRules.checkDuplicateReferences = v }
+                if let v = args["check_missing_values"] as? Bool { d.rules.ercRules.checkMissingValues = v }
+                if let v = args["check_floating_wires"] as? Bool { d.rules.ercRules.checkFloatingWires = v }
+            }
+            return changed ? ok(["status": "updated"]) : fail("ERC 规则未变化")
+
+        case "set_auto_via":
+            guard let v = args["enabled"] as? Bool else { return fail("缺少 enabled（布尔）") }
+            let changed = model.applyDesignChange("AI: 自动打孔开关") { d in d.rules.autoViaEnabled = v }
+            return ok(["auto_via_enabled": model.design.rules.autoViaEnabled, "changed": changed])
+
+        case "highlight_net":
+            if (args["clear"] as? Bool) ?? false || string(args, "net") == nil {
+                model.highlightNetID = nil
+                return ok(["highlight": NSNull()])
+            }
+            if let raw = string(args, "net"), let net = model.design.nets.first(where: { $0.name.caseInsensitiveCompare(raw) == .orderedSame }) {
+                model.highlightNetID = net.id
+                return ok(["highlight": net.name])
+            }
+            return fail("找不到网络")
+
+        case "panelize":
+            guard let c = number(args, "columns"), let r = number(args, "rows"), c >= 1, r >= 1 else { return fail("缺少 columns/rows（正整数）") }
+            let cfg = PanelConfig(columns: Int(c), rows: Int(r), gap: number(args, "gap") ?? 2,
+                                  vCut: (args["vcut"] as? Bool) ?? true, stampHoles: (args["stamp_holes"] as? Bool) ?? false,
+                                  stampHoleDiameter: number(args, "stamp_hole_diameter") ?? 0.8,
+                                  stampHolePitch: number(args, "stamp_hole_pitch") ?? 1.5, tabWidth: 5)
+            var info = ""
+            let changed = model.applyDesignChange("AI: 拼板") { d in
+                let res = PanelEngine.panelize(d, config: cfg)
+                d = res.design
+                info = "V-Cut \(res.vCuts.count) 条 · 邮票孔 \(res.stampHoles.count) 个"
+            }
+            guard changed else { return fail("拼板未生效") }
+            return ok(["panel": "\(Int(c))×\(Int(r))", "detail": info, "board": ["width": model.design.board.width, "height": model.design.board.height], "components": model.design.components.count])
+
+        case "board_outline":
+            return handleBoardOutline(args, model: model)
+
+        case "set_stackup":
+            if (args["reset"] as? Bool) ?? false {
+                let changed = model.applyDesignChange("AI: 重置层叠") { d in d.rules.stackup = nil }
+                return ok(["reset": true, "changed": changed, "thickness": round3(model.currentStackup.totalThickness)])
+            }
+            guard let rawLayers = args["layers"] as? [[String: Any]], !rawLayers.isEmpty else { return fail("缺少 layers 数组，或传 reset=true") }
+            var layers: [StackupLayer] = []
+            for item in rawLayers {
+                let name = (item["name"] as? String) ?? "Cu"
+                let copper = doubleValue(item["copper_thickness"] ?? 0.035) ?? 0.035
+                let diel = doubleValue(item["dielectric_below"] ?? 0) ?? 0
+                let er = doubleValue(item["er"] ?? 4.3) ?? 4.3
+                let layer = parseCopperLayer(item["layer"] as? String)
+                layers.append(StackupLayer(name: name, layer: layer, copperThickness: copper, dielectricBelow: diel, er: er))
+            }
+            let changed = model.applyDesignChange("AI: 设置层叠") { d in
+                d.rules.stackup = Stackup(layers: layers)
+                d.rules.copperLayerCount = max(2, min(6, layers.count))
+            }
+            return ok(["layers": layers.count, "thickness": round3(model.currentStackup.totalThickness), "changed": changed])
+
+        case "register_footprint":
+            guard let tpl = parseFootprintTemplate(args) else { return fail("需要 id、name、width、height 与 pads 数组") }
+            model.saveUserFootprint(tpl)
+            return ok(["registered": tpl.id, "name": tpl.name, "pads": tpl.padCount, "user_library": FootprintLibrary.userTemplates.count])
+
+        case "delete_footprint":
+            guard let id = string(args, "id") else { return fail("缺少 id") }
+            model.deleteUserFootprint(id: id)
+            return ok(["deleted": id, "user_library": FootprintLibrary.userTemplates.count])
+
+        case "import_footprints_json":
+            guard let json = string(args, "json") else { return fail("缺少 json") }
+            do {
+                try model.importUserFootprints(json: json)
+                return ok(["imported": true, "user_library": FootprintLibrary.userTemplates.count])
+            } catch {
+                return fail(error.localizedDescription)
+            }
+
+        case "export_footprints_json":
+            return ok(["json": model.exportUserFootprintsJSON(), "count": FootprintLibrary.userTemplates.count])
+
+        case "import_gerber":
+            var text = string(args, "text")
+            if text == nil, let path = string(args, "file"), let content = try? String(contentsOfFile: path, encoding: .utf8) { text = content }
+            guard let gerber = text else { return fail("需要 text 或可读取的 file") }
+            let layer = parseCopperLayer(string(args, "layer")) ?? (model.activeLayer.isCopper ? model.activeLayer : .topCopper)
+            do {
+                try model.importGerber(text: gerber, layer: layer)
+                return ok(["imported_layer": layer.shortName, "tracks": model.design.tracks.filter { $0.layer == layer }.count])
+            } catch {
+                return fail("导入失败：\(error.localizedDescription)")
+            }
+
+        case "auto_flow":
+            var report: AutoFlowReport?
+            let changed = model.applyDesignChange("AI: 一键自动流程") { d in
+                report = AutoFlowEngine.run(&d)
+            }
+            guard let rep = report else { return fail("自动流程未产生结果") }
+            return ok(["summary": rep.summary, "steps": rep.steps, "routed": rep.autoroute.routed, "connections": rep.autoroute.connections,
+                       "unrouted_after": rep.unroutedAfter, "meanders_added": rep.meandersAdded, "drc_count": rep.drcCount, "dfm_count": rep.dfmCount,
+                       "net_classes": model.design.rules.netClasses.count, "diff_pairs": model.design.diffPairs.count, "changed": changed])
+
+        case "export_step":
+            return writeExport(name: "\(baseName(model.design)).step", content: STEPExporter.export(model.design))
+
+        case "export_ipc2581":
+            return writeExport(name: "\(baseName(model.design))-ipc2581.xml", content: IPC2581Exporter.export(model.design))
+
+        case "export_odb":
+            let files = ODBPlusPlusExporter.files(model.design)
+            let dir = exportDirectory().appendingPathComponent("ODB-\(baseName(model.design))", isDirectory: true)
+            var written: [String] = []
+            for f in files {
+                let target = dir.appendingPathComponent(f.path)
+                try? FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try? f.content.write(to: target, atomically: true, encoding: .utf8)
+                written.append(f.path)
+            }
+            return ok(["directory": dir.path, "file_count": written.count, "files": written])
+
+        case "export_drill_table":
+            let raw = (string(args, "format") ?? "markdown").lowercased()
+            let fmt = DrillTableFormat(rawValue: raw) ?? .markdown
+            let tools = DrillTableExporter.build(model.design)
+            let content = fmt == .markdown ? (DrillTableExporter.render(tools, format: .markdown) + "\n\n" + DrillTableExporter.summaryMarkdown(tools)) : DrillTableExporter.render(tools, format: fmt)
+            let ext: String
+            switch fmt { case .markdown: ext = "md"; case .csv: ext = "csv"; case .tsv: ext = "tsv"; case .html: ext = "html"; case .json: ext = "json" }
+            return writeExport(name: "\(baseName(model.design))-drill-table.\(ext)", content: content)
+
+        case "export_assembly_svg":
+            return writeExport(name: "\(baseName(model.design))-assembly.svg", content: ExportSheet.assemblySVG(design: model.design))
+
+        case "version":
+            let action = string(args, "action") ?? "list"
+            let store = VersionStore.shared
+            switch action {
+            case "snapshot":
+                store.snapshot(model.design, projectName: model.url?.deletingPathExtension().lastPathComponent ?? model.design.name)
+                return ok(["snapshots": store.snapshots.count])
+            case "list":
+                store.reload()
+                let items: [[String: Any]] = store.snapshots.map { ["id": $0.id, "date": isoString($0.createdAt), "components": $0.components, "tracks": $0.tracks, "size": $0.sizeBytes] }
+                return ok(["snapshots": items])
+            case "restore":
+                guard let id = string(args, "id"), let snap = store.snapshots.first(where: { $0.id == id }) else { return fail("找不到快照 id（先用 action=list）") }
+                store.snapshot(model.design, projectName: model.url?.deletingPathExtension().lastPathComponent ?? model.design.name)
+                guard let d = store.load(snap) else { return fail("快照读取失败") }
+                let changed = model.applyDesignChange("AI: 还原版本快照") { dd in dd = d }
+                return ok(["restored": id, "changed": changed])
+            case "clean":
+                store.deleteAll()
+                return ok(["snapshots": 0])
+            default:
+                return fail("action 只能是 snapshot/list/restore/clean")
+            }
+
         default:
             return fail("未知工具：\(name)")
         }
@@ -1104,6 +1496,106 @@ final class PCBToolAPI {
         }
     }
 
+    // MARK: - 0.5 helpers
+
+    private func matchCustomRule(_ args: [String: Any], in design: Design) -> DRCRule? {
+        if let id = string(args, "id"), let u = UUID(uuidString: id) {
+            return design.rules.customRules.first { $0.id == u }
+        }
+        if let name = string(args, "name") {
+            return design.rules.customRules.first { $0.name == name }
+        }
+        return nil
+    }
+
+    private func parseFootprintTemplate(_ args: [String: Any]) -> PartTemplate? {
+        guard let id = string(args, "id"), let name = string(args, "name"),
+              let w = number(args, "width"), let h = number(args, "height"),
+              let rawPads = args["pads"] as? [[String: Any]] else { return nil }
+        var pads: [PadTemplate] = []
+        for (i, p) in rawPads.enumerated() {
+            let numStr = (p["number"] as? String) ?? "\(i + 1)"
+            let x = doubleValue(p["x"] ?? 0) ?? 0
+            let y = doubleValue(p["y"] ?? 0) ?? 0
+            let pw = doubleValue(p["width"] ?? 0.8) ?? 0.8
+            let ph = doubleValue(p["height"] ?? 0.8) ?? 0.8
+            let shape = PadShape(rawValue: (p["shape"] as? String) ?? "rectangle") ?? .rectangle
+            let th = (p["through_hole"] as? Bool) ?? false
+            let drill = doubleValue(p["drill"] ?? 0) ?? 0
+            pads.append(PadTemplate(number: numStr, offset: Vec2(x, y), size: Size2(pw, ph), shape: shape, isThroughHole: th, drill: drill))
+        }
+        return PartTemplate(id: id, name: name, category: string(args, "category") ?? "自定义",
+                            referencePrefix: string(args, "prefix") ?? "U", defaultValue: string(args, "default_value") ?? "",
+                            footprint: string(args, "footprint") ?? id, body: Size2(w, h), pads: pads)
+    }
+
+    private func handleBoardOutline(_ args: [String: Any], model: EditorViewModel) -> String {
+        let action = string(args, "action") ?? "get"
+        let current: [Vec2] = model.design.board.outline ?? model.design.board.outlinePoints(cornerSegments: 1)
+        switch action {
+        case "get":
+            return ok(["custom": model.design.board.isCustomOutline, "width": model.design.board.width, "height": model.design.board.height,
+                       "vertices": current.map { [$0.x, $0.y] as [Double] }])
+        case "set":
+            guard let raw = args["vertices"] as? [Any] else { return fail("需要 vertices（≥3 个 [x,y]）") }
+            var pts: [Vec2] = []
+            for item in raw {
+                if let pair = item as? [Any], pair.count >= 2, let x = doubleValue(pair[0]), let y = doubleValue(pair[1]) {
+                    pts.append(Vec2(x, y))
+                }
+            }
+            guard pts.count >= 3 else { return fail("顶点格式错误或不足 3 个") }
+            let changed = model.applyDesignChange("AI: 设置板框") { d in
+                d.board.outline = pts
+                let xs = pts.map(\.x), ys = pts.map(\.y)
+                let minX = xs.min() ?? 0, minY = ys.min() ?? 0
+                d.board.width = max(1, (xs.max() ?? 0) - minX)
+                d.board.height = max(1, (ys.max() ?? 0) - minY)
+            }
+            return ok(["vertices": pts.count, "width": round2(model.design.board.width), "height": round2(model.design.board.height), "changed": changed])
+        case "reset_rect":
+            let changed = model.applyDesignChange("AI: 重置板框") { d in
+                d.board.outline = nil
+                if let w = number(args, "width") { d.board.width = max(1, w) }
+                if let h = number(args, "height") { d.board.height = max(1, h) }
+                if let r = number(args, "corner_radius") { d.board.cornerRadius = max(0, r) }
+            }
+            return ok(["reset": true, "width": model.design.board.width, "height": model.design.board.height, "changed": changed])
+        case "move_vertex":
+            guard let idx = number(args, "index"), let x = number(args, "x"), let y = number(args, "y") else { return fail("缺少 index/x/y") }
+            let i = Int(idx)
+            guard i >= 0, i < current.count else { return fail("index 超出范围（0..<\(current.count)）") }
+            let changed = model.applyDesignChange("AI: 移动板框顶点") { d in
+                var pts = d.board.outline ?? current
+                if i < pts.count { pts[i] = Vec2(x, y) }
+                d.board.outline = pts
+            }
+            return ok(["moved": i, "changed": changed])
+        case "add_vertex":
+            guard let idx = number(args, "index"), let x = number(args, "x"), let y = number(args, "y") else { return fail("缺少 index/x/y") }
+            let i = Int(idx)
+            guard i >= 0, i < current.count else { return fail("index 超出范围") }
+            let changed = model.applyDesignChange("AI: 插入板框顶点") { d in
+                var pts = d.board.outline ?? current
+                pts.insert(Vec2(x, y), at: min(pts.count, i + 1))
+                d.board.outline = pts
+            }
+            return ok(["inserted_at": i + 1, "changed": changed])
+        case "delete_vertex":
+            guard let idx = number(args, "index") else { return fail("缺少 index") }
+            let i = Int(idx)
+            guard current.count > 3, i >= 0, i < current.count else { return fail("顶点数 ≤3 不能删除，或 index 越界") }
+            let changed = model.applyDesignChange("AI: 删除板框顶点") { d in
+                var pts = d.board.outline ?? current
+                pts.remove(at: i)
+                d.board.outline = pts
+            }
+            return ok(["deleted": i, "vertices": model.design.board.outline?.count ?? 0, "changed": changed])
+        default:
+            return fail("action 只能是 get/set/reset_rect/move_vertex/add_vertex/delete_vertex")
+        }
+    }
+
     // MARK: - JSON builders
 
     private func designState(model: EditorViewModel) -> [String: Any] {
@@ -1126,7 +1618,14 @@ final class PCBToolAPI {
                       "edge_clearance": d.rules.edgeClearance, "via_diameter": d.rules.viaDiameter,
                       "via_drill": d.rules.viaDrill, "min_track_width": d.rules.minTrackWidth, "min_drill": d.rules.minDrill,
                       "copper_layer_count": d.rules.copperLayerCount, "teardrops_enabled": d.rules.teardropsEnabled,
-                      "push_shove_enabled": d.rules.pushShoveEnabled],
+                      "push_shove_enabled": d.rules.pushShoveEnabled, "auto_via_enabled": d.rules.autoViaEnabled,
+                      "diff_pair_max_skew": d.rules.diffPairMaxSkew,
+                      "stackup_thickness": round2(d.rules.effectiveStackup.totalThickness),
+                      "net_classes": d.rules.netClasses.map { ["name": $0.name, "patterns": $0.patterns, "track_width": $0.trackWidth ?? NSNull(), "clearance": $0.clearance ?? NSNull()] as [String: Any] },
+                      "custom_drc_rules": d.rules.customRules.map { ["name": $0.name, "kind": $0.kind.rawValue, "value": $0.value, "net_pattern": $0.netPattern ?? NSNull(), "enabled": $0.enabled] as [String: Any] }],
+            "texts": d.texts.map { ["id": $0.id.uuidString, "text": $0.text, "x": $0.position.x, "y": $0.position.y, "size": $0.size, "layer": $0.layer.shortName] as [String: Any] },
+            "dimensions": d.dimensions.map { ["id": $0.id.uuidString, "start": [$0.start.x, $0.start.y], "end": [$0.end.x, $0.end.y], "offset": $0.offset, "distance": round2($0.distance)] as [String: Any] },
+            "user_footprints": FootprintLibrary.userTemplates.map { $0.id },
             "pours": d.pours.map { p -> [String: Any] in
                 ["id": p.id.uuidString, "net": d.netName(for: p.netID), "layer": p.layer.shortName,
                  "solid": p.isSolid, "hatch_spacing": p.hatchSpacing, "clearance": p.clearance, "area_mm2": round2(p.area)]
@@ -1150,7 +1649,7 @@ final class PCBToolAPI {
             "nets": d.nets.map { $0.name },
             "components": d.components.map { componentJSON($0, design: d) },
             "tracks": d.tracks.map { ["id": $0.id.uuidString, "layer": $0.layer.shortName, "from": [$0.start.x, $0.start.y], "to": [$0.end.x, $0.end.y], "width": $0.width, "net": d.netName(for: $0.netID)] as [String: Any] },
-            "vias": d.vias.map { ["id": $0.id.uuidString, "x": $0.position.x, "y": $0.position.y, "diameter": $0.diameter, "drill": $0.drill, "net": d.netName(for: $0.netID)] as [String: Any] }
+            "vias": d.vias.map { ["id": $0.id.uuidString, "x": $0.position.x, "y": $0.position.y, "diameter": $0.diameter, "drill": $0.drill, "net": d.netName(for: $0.netID), "span": $0.spanLabel] as [String: Any] }
         ]
     }
 

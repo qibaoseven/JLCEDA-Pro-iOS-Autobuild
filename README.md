@@ -12,6 +12,34 @@
 > git show origin/builds/ios:SwiftEDA-unsigned.ipa > SwiftEDA-unsigned.ipa
 > ```
 
+## 0.5.0 更新（补齐全部仍标 🚧/❌ 项：完整版）
+
+- **丝印文字（BoardText）**：`Design.texts` 持久化；画布渲染（支持旋转/字高/底丝印），检查器输入即放置到光标/板中心，支持顶层/底层（按当前层自动选）；AI `add_text`。
+- **尺寸标注持久化（DimensionAnnotation）**：`Design.dimensions`；测量工具量距后自动写入工程（标注线 + 箭头 + 数值），画布随工程渲染；AI `add_dimension`。
+- **多边形板框可视化编辑**：检查器/右键「编辑板框顶点」；拖拽顶点改形、点边线插入顶点（网格吸附、可撤销），圆角矩形首次编辑自动转多边形；AI `board_outline`（get/set/reset_rect/move_vertex/add_vertex/delete_vertex）。
+- **高亮同网络**：选中焊盘/走线/过孔/器件后一键高亮（或右键菜单），渲染层叠加半透明青色光晕；AI `highlight_net`。
+- **走线遇阻挡自动打孔换层**：`DesignRules.autoViaEnabled`（默认开），交互布线在顶层/底层遇到异网冲突时自动拆回并调用 `AutoViaRouter`（短线→过孔→另一层→过孔→短线）；规则面板与 AI `set_auto_via` 可开关。
+- **网络类自动线宽**：走线预览与落线按网络类 `trackWidth` 自动切换线宽（未匹配则用当前线宽）。
+- **盲埋孔（Via span）**：`Via.spanStart/spanEnd`（Codable 兼容旧档）、`hasCustomSpan/spans(_:)/spanLabel`；DRC 校验层跨合法性（`viaSpan`）；AI `add_blind_via`；检查器过孔信息显示层跨。
+- **自定义 DRC / ERC 规则编辑器**：`DRCRule`（8 种检查 + 网络通配符 + 启用开关 + 预设）、`ERCRuleSet` 开关；新「自定义 DRC / ERC」面板可视化增删改，DRC/ERC 引擎按规则执行；AI `list_drc_rules / add_drc_rule / update_drc_rule / set_erc_rules`。
+- **层叠逐层编辑器**：新「层叠编辑器」面板可逐层改铜厚/介质厚/εr，实时显示总厚与 50Ω 微带线宽；AI `set_stackup`。
+- **用户封装库 + 封装编辑器**：`FootprintLibrary.userTemplates/allIncludingUser/registerUser/removeUser`、`FootprintJSON` 编解码；新「用户封装库」面板可表单新建（id/名称/位号前缀/本体/任意焊盘列表/插件孔）、删除、JSON 导入导出，持久化到 `Documents/Footprints.json`；AI `register_footprint / delete_footprint / import_footprints_json / export_footprints_json`；`list_footprints` 含用户库。
+- **版本历史（VersionStore）**：每次保存自动快照到 `Documents/Versions`（保留 30 天 / 最多 80 份），「版本历史」面板可立即快照、列出（时间/器件/走线/大小）、一键还原（入撤销栈）或删除；AI `version`（snapshot/list/restore/clean）。
+- **拼板（PanelEngine）**：N×M 阵列、位号 `_行列` 后缀、V-Cut 分板线、邮票孔；新「拼板」面板一键生成（可撤销）；AI `panelize`。
+- **一键自动流程（AutoFlowEngine）**：网络类预设 → 差分对自动识别登记 → OpenRouting 自动布线 → 蛇形等长 → DRC/DFM 统计；检查器按钮 + AI `auto_flow`。
+- **新增制造 / 导入 / 导出格式**（ExportSheet 全部入口 + AI 工具）：
+  - STEP（ISO-10303-21，板+器件盒体实体）`export_step`；
+  - IPC-2581 XML `export_ipc2581`；
+  - ODB++ 目录（misc/info、matrix/matrix、steps/pcb/*、layers/*/features、drill、netlist）`export_odb`；
+  - 钻孔表 markdown/csv/tsv/html/json `export_drill_table`；
+  - 装配图 SVG（顶/底双视图，位号+轮廓+焊盘）`export_assembly_svg`；
+  - Gerber RS-274X 导入（默认按板高翻转 y，可编辑为走线/焊盘/区域）`import_gerber`；
+  - Altium ASCII PCB 导入（`AltiumImporter.parse`）、`.eprj3` 文件夹 / `.eprj2` 数据库工程导入（`EasyEDAProImporter.parseProjectDirectory / parseSQLiteProject`，SQLite 为文本块启发式）、OBJ 3D 解析（`OBJMesh.parse`）。
+- **层次化原理图**：`Hierarchy/SheetDoc/SheetPort/SheetInstance` + `HierarchyEngine.flatten`，子图端口按父图同坐标/同导线网络标签改名并合网，生成全局引脚表与 `HierNet`（AI/UI 可扩展）。
+- **推挤增强**：默认推挤轮数 4→12，间距按网络类规则；DRC 全面改用 `ExtendedDRC.clearance`。
+- **AI 工具 48 → 70 个**，系统提示词同步 0.5 能力；核心库 `swift test` **70 tests, 0 failures**（新增 `Features05Tests` 15 项）。
+- **仍未做到（诚实）**：见 [`docs/JLCEDA-PRO-PARITY.md`](docs/JLCEDA-PRO-PARITY.md) 的 0.5.0 说明：STEP/ODB++ 为几何/最小特征集近似、`.eprj2` 为文本块启发式、Altium 仅 ASCII、盲埋孔仅在 DRC/检查器/AI 建模（交互打孔默认通孔换层）、层次化原理图仅引擎层（暂无图形化多页编辑器）、封装编辑器为参数化表单（暂不支持从 PCB 抓焊盘反建封装）。
+
 ## 0.4.0 更新（补齐 0.3.x 中所有「简化」项：铺铜/层叠/网络类/DFM/等长/原理图连线/导入完善）
 
 - **铺铜完整化**：`CopperPour` 新增 `cutouts`（挖空多边形，曲线轮廓首环为外边界、其余环为孔）、`thermalRelief`（同网络插件焊盘生成十字辐条热焊盘，保留 annular gap）、`islandRemoval`（并查集把无同网络锚点的孤岛铺铜整块移除；默认开启）；默认 Codable 兼容旧工程。

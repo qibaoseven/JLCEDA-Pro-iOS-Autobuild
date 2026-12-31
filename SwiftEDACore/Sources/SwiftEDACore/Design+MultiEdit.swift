@@ -148,7 +148,7 @@ public enum PushShoveEngine {
 
     /// 对 `movedTrackIDs` 这些新走线执行推挤；返回被推动的走线段数。
     @discardableResult
-    public static func shove(design: inout Design, movedTrackIDs: [UUID], passes: Int = 2) -> Int {
+    public static func shove(design: inout Design, movedTrackIDs: [UUID], passes: Int = 12) -> Int {
         let movedSet = Set(movedTrackIDs)
         guard passes > 0 else { return 0 }
         let clearance = design.rules.clearance
@@ -166,7 +166,8 @@ public enum PushShoveEngine {
                     if DRCEngine.sameNet(o.netID, m.netID) { continue }
                     let res = Geometry.segmentSegmentDistance(m.start, m.end, o.start, o.end)
                     let gap = res.distance - (m.width + o.width) / 2
-                    if gap >= clearance - 1e-9 { continue }
+                    let need = ExtendedDRC.clearance(design, m.netID, o.netID)
+                    if gap >= need - 1e-9 { continue }
                     // 推挤方向：垂直于 o 的走向，从 m 指向 o 的反方向
                     let d = o.end - o.start
                     let len = d.length
@@ -174,7 +175,7 @@ public enum PushShoveEngine {
                     var normal = Vec2(-d.y / len, d.x / len)
                     let mCenter = m.midpoint
                     if (mCenter - o.midpoint).dot(normal) > 0 { normal = -normal }
-                    let deficit = clearance - gap + 0.02
+                    let deficit = need - gap + 0.02
                     let na = o.start + normal * deficit
                     let nb = o.end + normal * deficit
                     guard design.board.contains(na, margin: margin + o.width / 2),

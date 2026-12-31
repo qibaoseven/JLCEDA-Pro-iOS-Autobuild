@@ -46,6 +46,7 @@ final class BoardCanvasUIView: UIView, UIGestureRecognizerDelegate, UIPencilInte
         case tap
         case marquee(startLocation: CGPoint, hit: DesignHit?)
         case region(isPour: Bool)
+        case boardVertex(index: Int)
     }
 
     private var interaction: Interaction = .none
@@ -201,7 +202,9 @@ final class BoardCanvasUIView: UIView, UIGestureRecognizerDelegate, UIPencilInte
             grid: model.design.rules.grid,
             tool: model.tool,
             multiSelection: model.multiSelection,
-            marqueeRect: model.marqueeRect
+            marqueeRect: model.marqueeRect,
+            highlightNetID: model.highlightNetID,
+            boardVertices: model.editingBoardOutline ? model.boardEditPoints : []
         )
         BoardRenderer.draw(design: model.design, viewport: model.viewport, viewSize: currentViewSize, state: state, in: ctx)
     }
@@ -225,6 +228,13 @@ final class BoardCanvasUIView: UIView, UIGestureRecognizerDelegate, UIPencilInte
 
         switch model.tool {
         case .select:
+            // 0.5：板框编辑模式下优先拖拽/添加板框顶点（鼠标与 Apple Pencil 通用）
+            if model.editingBoardOutline, let idx = model.beginBoardVertex(at: world, tolerance: model.hitTolerance(points: 22)) {
+                interaction = .boardVertex(index: idx)
+                model.updateCursor(world: world)
+                setNeedsDisplay()
+                return
+            }
             let hit = model.hit(at: world)
             let componentID = hit.flatMap { model.componentID(for: $0) }
             interaction = .select(hit: hit, startLocation: location, componentID: componentID, didStartDrag: false, lastPanLocation: location)
@@ -245,7 +255,7 @@ final class BoardCanvasUIView: UIView, UIGestureRecognizerDelegate, UIPencilInte
                 netID = model.design.netID(at: start, tolerance: 0.05)
             }
             interaction = .routing(start: start)
-            model.updateRoutePreview(start: start, current: world, layer: model.activeLayer, width: model.routeWidth, netID: netID, mode: model.routingMode)
+            model.updateRoutePreview(start: start, current: world, layer: model.activeLayer, width: model.widthForNet(netID), netID: netID, mode: model.routingMode)
 
         case .measure:
             model.beginMeasure(at: world)
@@ -306,7 +316,7 @@ final class BoardCanvasUIView: UIView, UIGestureRecognizerDelegate, UIPencilInte
             if let draft = model.draftRoute {
                 model.updateRoutePreview(start: start, current: world, layer: draft.layer, width: draft.width, netID: draft.netID, mode: model.routingMode)
             } else {
-                model.updateRoutePreview(start: start, current: world, layer: model.activeLayer, width: model.routeWidth, netID: nil, mode: model.routingMode)
+                model.updateRoutePreview(start: start, current: world, layer: model.activeLayer, width: model.widthForNet(nil), netID: nil, mode: model.routingMode)
             }
 
         case .measuring:
@@ -319,6 +329,10 @@ final class BoardCanvasUIView: UIView, UIGestureRecognizerDelegate, UIPencilInte
             let grid = model.design.rules.grid
             let snapped = grid > 0 ? world.snapped(grid: grid) : world
             model.updateRegion(to: snapped)
+
+        case .boardVertex(let index):
+            model.moveBoardVertex(index, to: world)
+            setNeedsDisplay()
 
         case .tap, .none:
             break
@@ -374,6 +388,10 @@ final class BoardCanvasUIView: UIView, UIGestureRecognizerDelegate, UIPencilInte
                 break
             }
 
+        case .boardVertex(_):
+            model.endBoardVertexDrag()
+            setNeedsDisplay()
+
         case .none:
             break
         }
@@ -396,6 +414,8 @@ final class BoardCanvasUIView: UIView, UIGestureRecognizerDelegate, UIPencilInte
             model.cancelRoute()
         case .measuring:
             model.cancelMeasure()
+        case .boardVertex(_):
+            model.cancelBoardVertexDrag()
         case .marquee, .region:
             model.cancelMarquee()
         default:

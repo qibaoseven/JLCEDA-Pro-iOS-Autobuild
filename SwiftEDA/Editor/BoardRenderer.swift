@@ -20,6 +20,10 @@ struct RenderState {
     var tool: EditorTool = .select
     var multiSelection: Set<UUID> = []
     var marqueeRect: Box?
+    /// 0.5：高亮同网络（双指/工具切换）
+    var highlightNetID: UUID?
+    /// 0.5：板框编辑模式下的顶点手柄（世界坐标）
+    var boardVertices: [Vec2] = []
 }
 
 /// 用 Core Graphics 把 PCB 画到当前 UIKit 图形上下文里。
@@ -49,6 +53,7 @@ enum BoardRenderer {
     static let inner4 = UIColor(hex: 0x14B8A6)
     static let keepoutColor = UIColor(hex: 0xFF6B6B)
     static let multiColor = UIColor(hex: 0x5EEAD4)
+    static let highlightColor = UIColor(hex: 0x22D3EE)
 
     static func layerColor(_ layer: LayerID) -> UIColor {
         switch layer {
@@ -121,12 +126,33 @@ enum BoardRenderer {
         // 6. 丝印（器件外框 + 位号/数值）
         if state.visibleLayers.contains(.topSilk) {
             drawSilkscreen(design: design, visibleBox: visibleBox, sp: sp, scale: scale, ctx: ctx)
+            drawBoardTexts(design: design, sp: sp, scale: scale, ctx: ctx)
         }
 
         // 7. 焊盘与过孔
         let copperVisible = design.rules.activeCopperLayers.contains { state.visibleLayers.contains($0) }
         if copperVisible {
             drawPadsAndVias(design: design, state: state, visibleBox: visibleBox, sp: sp, scale: scale, ctx: ctx)
+        }
+
+        // 7.5 高亮同网络
+        if let hid = state.highlightNetID {
+            drawNetHighlight(design: design, netID: hid, state: state, sp: sp, scale: scale, ctx: ctx)
+        }
+
+        // 7.6 板框顶点手柄
+        if !state.boardVertices.isEmpty {
+            for (i, v) in state.boardVertices.enumerated() {
+                let p = sp(v)
+                ctx.setFillColor(UIColor(hex: 0x0B1220).cgColor)
+                ctx.fillEllipse(in: CGRect(x: p.x - 7, y: p.y - 7, width: 14, height: 14))
+                ctx.setStrokeColor(outlineColor.cgColor)
+                ctx.setLineWidth(2)
+                ctx.strokeEllipse(in: CGRect(x: p.x - 7, y: p.y - 7, width: 14, height: 14))
+                ctx.setFillColor(outlineColor.cgColor)
+                ctx.fillEllipse(in: CGRect(x: p.x - 2.5, y: p.y - 2.5, width: 5, height: 5))
+                _ = i
+            }
         }
 
         // 8. 飞线
@@ -148,6 +174,11 @@ enum BoardRenderer {
         // 10. 走线预览
         if let draft = state.draftRoute {
             drawDraftRoute(draft, sp: sp, scale: scale, ctx: ctx)
+        }
+
+        // 10.5 工程内尺寸标注（0.5）
+        for dim in design.dimensions {
+            drawDimension(dim, sp: sp, ctx: ctx)
         }
 
         // 11. 测量
@@ -431,6 +462,72 @@ enum BoardRenderer {
         case .rectangle:
             return UIBezierPath(rect: rect)
         }
+    }
+
+    private static func drawBoardTexts(design: Design, sp: (Vec2) -> CGPoint, scale: CGFloat, ctx: CGContext) {
+        for t in design.texts where t.layer == .topSilk {
+            let p = sp(t.position)
+            let fontSize = CGFloat(max(6, t.size * Double(scale) * 1.25))
+            ctx.saveGState()
+            ctx.translateBy(x: p.x, y: p.y)
+            ctx.rotate(by: CGFloat(-t.rotation * .pi / 180))
+            drawText(t.text, at: CGPoint(x: 0, y: 0), font: .systemFont(ofSize: fontSize, weight: .medium), color: silk, centered: true, ctx: ctx)
+            ctx.restoreGState()
+        }
+    }
+
+    private static func drawNetHighlight(design: Design, netID: UUID, state: RenderState, sp: (Vec2) -> CGPoint, scale: CGFloat, ctx: CGContext) {
+        ctx.saveGState()
+        ctx.setStrokeColor(highlightColor.withAlphaComponent(0.85).cgColor)
+        ctx.setFillColor(highlightColor.withAlphaComponent(0.5).cgColor)
+        ctx.setLineCap(.round)
+        for t in design.tracks where t.netID == netID && state.visibleLayers.contains(t.layer) {
+            ctx.setLineWidth(CGFloat(t.width) * scale + 3)
+            ctx.move(to: sp(t.start))
+            ctx.addLine(to: sp(t.end))
+            ctx.strokePath()
+        }
+        for v in design.vias where v.netID == netID {
+            let p = sp(v.position)
+            let r = CGFloat(v.diameter / 2) * scale + 2
+            ctx.fillEllipse(in: CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2))
+        }
+        for c in design.components {
+            for pad in c.pads where pad.netID == netID {
+                let p = sp(pad.position)
+                let w = CGFloat(pad.size.width) * scale + 4
+                let h = CGFloat(pad.size.height) * scale + 4
+                let rect = CGRect(x: p.x - w / 2, y: p.y - h / 2, width: w, height: h)
+                ctx.fillEllipse(in: rect)
+            }
+        }
+        ctx.restoreGState()
+    }
+
+    private static func drawDimension(_ d: DimensionAnnotation, sp: (Vec2) -> CGPoint, ctx: CGContext) {
+        let (a, b) = d.dimensionLine
+        let p0 = sp(d.start), p1 = sp(d.end), pa = sp(a), pb = sp(b)
+        ctx.saveGState()
+        ctx.setStrokeColor(measureColor.withAlphaComponent(0.9).cgColor)
+        ctx.setLineWidth(1.2)
+        ctx.move(to: p0); ctx.addLine(to: pa)
+        ctx.move(to: p1); ctx.addLine(to: pb)
+        ctx.move(to: pa); ctx.addLine(to: pb)
+        ctx.strokePath()
+        // 箭头
+        let ang = atan2(pb.y - pa.y, pb.x - pa.x)
+        let al: CGFloat = 7
+        for (pt, sign) in [(pa, CGFloat(1)), (pb, CGFloat(-1))] {
+            ctx.move(to: pt)
+            ctx.addLine(to: CGPoint(x: pt.x + cos(ang + CGFloat.pi) * al * sign * -1, y: pt.y + sin(ang + CGFloat.pi) * al * sign * -1))
+            ctx.strokePath()
+            let t1 = CGPoint(x: pt.x + cos(ang + 0.35) * al * sign, y: pt.y + sin(ang + 0.35) * al * sign)
+            ctx.move(to: pt); ctx.addLine(to: t1)
+            ctx.strokePath()
+        }
+        ctx.restoreGState()
+        let mid = CGPoint(x: (pa.x + pb.x) / 2, y: (pa.y + pb.y) / 2)
+        drawLabel(String(format: "%.2f mm", d.distance), at: CGPoint(x: mid.x, y: mid.y - 14), textColor: UIColor(hex: 0x1A1500), background: measureColor, ctx: ctx)
     }
 
     private static func drawPadsAndVias(design: Design, state: RenderState, visibleBox: Box, sp: (Vec2) -> CGPoint, scale: CGFloat, ctx: CGContext) {

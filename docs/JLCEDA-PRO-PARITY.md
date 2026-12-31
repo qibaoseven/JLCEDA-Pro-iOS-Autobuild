@@ -178,3 +178,33 @@
 | 导入立创EDA 专业版 `.epro` / `.epro2` | ✅ | ZIP + `.epru` 日志解析；器件/焊盘/走线/过孔/板框/网络；底层贴片焊盘 `isBottomSide`；LAYER_PHYS 判层；>6 层合并；实测 8 层 347 器件样例通过。0.4：**ARC/CARC 按角度离散为折线（板框圆弧计入 outlineArcPts）；POUR/FILL→CopperPour（多环首环外其余为挖空、POUR 热焊盘、keepIsland→孤岛移除、FILL 网格样式）；REGION→KeepoutZone（prohibitType 映射禁走线/过孔/铺铜）；报告含 pours/keepouts** |
 | 导入立创EDA 标准版 `.json` | ✅ | LIB/PAD(TRACK)/TRACK/VIA/OUTLINE 解析，1 单位 = 0.254 mm；0.4：**ARC→折线（SVG 弧离散）、COPPERAREA→CopperPour（含挖空环）、SOLIDREGION（实心→铺铜；cutout/npth→禁布区；10/11 层→板框/机械孔）、HOLE→无焊环机械过孔；报告含 pours/keepouts** |
 | `.eprj2`（SQLite）/ `.eprj3`（文件夹） | ❌ | 仅支持 `.epro` / `.epro2` 归档与标准版 `.json` 导出文件 |
+
+
+---
+
+## 0.5.0 完成说明（全量补齐）
+
+| 原 🚧/❌ 项 | 0.5.0 状态 | 说明 |
+| --- | --- | --- |
+| 多板拼板 | ✅ | `PanelEngine.panelize`：N×M、位号后缀 `_行列`、V-Cut 线、邮票孔（Via 近似）；UI「拼板」+ AI `panelize` |
+| 自定义 DRC 规则 | ✅ | `DRCRule` 8 种检查 + 网络通配符 + 启用开关 + 预设；`ExtendedDRC` 接入 `DRCEngine`；UI 编辑器 + AI `add_drc_rule / update_drc_rule / list_drc_rules` |
+| ERC 规则开关 | ✅ | `ERCRuleSet` 门控 5 项 ERC；UI 开关 + AI `set_erc_rules` |
+| 盲埋孔 | ✅ | `Via.spanStart/spanEnd`，DRC `.viaSpan` 校验，检查器显示，AI `add_blind_via`（交互走线默认通孔换层） |
+| 走线中自动打孔 | ✅ | `autoViaEnabled`（默认开）：交互走线遇异网冲突自动换层（短线+过孔+另一层+过孔），UI/规则面板/AI `set_auto_via` |
+| 网络类自动线宽 | ✅ | 走线预览与落线按 `NetClass.trackWidth` 自动切宽 |
+| 高亮同网络 | ✅ | 检查器按钮 + 右键菜单 + 渲染光晕；AI `highlight_net` |
+| 逐层介质厚度图形编辑器 | ✅ | 「层叠编辑器」逐层铜厚/介质/εr + 实时总厚与 50Ω 线宽；AI `set_stackup` |
+| 丝印文字编辑 | ✅ | `BoardText`：画布渲染、检查器放置、持久化；AI `add_text` |
+| 尺寸标注持久化 | ✅ | `DimensionAnnotation`：测量即沉淀标注，渲染带尺寸线/箭头/数值；AI `add_dimension` |
+| 用户封装库 / 封装编辑器 | ✅ | 参数化表单新建/删除、JSON 导入导出、`Documents/Footprints.json` 持久化；AI `register_footprint / delete_footprint / import_footprints_json / export_footprints_json`（暂不支持从 PCB 抓焊盘反建） |
+| 版本历史 | ✅ | `VersionStore`：保存自动快照（30 天 / 80 份）、列表/还原/删除；AI `version` |
+| 层次化原理图 | ✅ 引擎层 | `HierarchyEngine.flatten` 端口→父图网络改名合网；暂无图形化多页原理图编辑器 |
+| Altium 导入 | ✅ ASCII | `AltiumImporter.parse`（`.PcbDoc` ASCII `|RECORD=...|`，Track/Via/Pad/Component/Net）；二进制 OLE 文档不支持 |
+| `.eprj2` / `.eprj3` 导入 | ✅ 有限 | `.eprj3` 文件夹直读；`.eprj2` 纯 Swift 文本块启发式提取（非完整 SQLite 引擎） |
+| IPC-2581 / ODB++ / STEP | ✅ 最小完备 | IPC-2581 单 XML（网络/器件/BOM/走线）；ODB++ 标准目录最小特征集；STEP 为板+器件盒体近似（非精确 3D 封装模型） |
+| 钻孔表自定义格式 | ✅ | markdown/csv/tsv/html/json，列可裁剪；UI 导出 + AI `export_drill_table` |
+| 装配图 | ✅ | SVG 顶/底双视图（板框、器件轮廓、焊盘、位号）；UI 导出 + AI `export_assembly_svg` |
+| Gerber 导入 / 编辑 | ✅ | `GerberImporter.importInto`（RS-274X，默认 y 翻转；线/闪光/区域）；ExportSheet 文件选择 + AI `import_gerber` |
+| 一键自动流程 | ✅ | `AutoFlowEngine.run`：网络类预设→差分对识别→自动布线→等长→DRC/DFM；UI + AI `auto_flow` |
+| Push & Shove | ✅ 增强 | 推挤轮数默认 12 + 网络类间距；仍为迭代推挤而非任意几何精确求解 |
+| AI 工具 | ✅ 70 个 | 新增 22 个：文字/标注/盲埋孔/DRC/ERC/自动打孔/高亮/拼板/板框/层叠/封装/导入 Gerber/自动流程/STEP/IPC/ODB/钻孔表/装配图/版本 |

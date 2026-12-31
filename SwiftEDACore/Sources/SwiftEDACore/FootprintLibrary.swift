@@ -257,11 +257,44 @@ public enum FootprintLibrary {
 
     public static let categories: [String] = ["贴片无源", "贴片 IC", "插件 IC", "插件无源", "接插件"]
 
+    /// 用户自定义封装（0.5）：由 App 启动时从 Documents/Footprints.json 载入并注册。
+    public static var userTemplates: [PartTemplate] = []
+
+    /// 全部模板（内置 + 用户）。
+    public static var allIncludingUser: [PartTemplate] { all + userTemplates }
+
     public static func template(id: String) -> PartTemplate? {
-        all.first { $0.id == id }
+        all.first { $0.id == id } ?? userTemplates.first { $0.id == id }
     }
 
     public static func templates(in category: String) -> [PartTemplate] {
-        all.filter { $0.category == category }
+        allIncludingUser.filter { $0.category == category }
+    }
+
+    /// 注册（或覆盖同 id）一个用户封装。
+    public static func registerUser(_ template: PartTemplate) {
+        if let i = userTemplates.firstIndex(where: { $0.id == template.id }) {
+            userTemplates[i] = template
+        } else {
+            userTemplates.append(template)
+        }
+    }
+
+    /// 删除用户封装。
+    public static func removeUser(id: String) {
+        userTemplates.removeAll { $0.id == id }
+    }
+
+    /// 用 JSON 批量导入用户封装，返回导入数量。
+    @discardableResult
+    public static func importUserJSON(_ data: Data) -> Int {
+        let list = FootprintJSON.decodeList(data)
+        for t in list { registerUser(t) }
+        return list.count
+    }
+
+    /// 导出现有全部用户封装为 JSON。
+    public static func exportUserJSON() -> Data {
+        FootprintJSON.encodeList(userTemplates)
     }
 }

@@ -9,6 +9,9 @@ public struct DRCViolation: Identifiable, Equatable, Sendable {
         case annularRing
         case boardEdge
         case keepout
+        case custom
+        case diffPairSkew
+        case viaSpan
 
         public var title: String {
             switch self {
@@ -18,6 +21,9 @@ public struct DRCViolation: Identifiable, Equatable, Sendable {
             case .annularRing: return "过孔焊环过小"
             case .boardEdge: return "距板边过近"
             case .keepout: return "禁止区域违规"
+            case .custom: return "自定义规则"
+            case .diffPairSkew: return "差分对等长偏差"
+            case .viaSpan: return "盲埋孔层跨无效"
             }
         }
     }
@@ -45,6 +51,7 @@ public enum DRCEngine {
         let vias = design.vias
         let components = design.components
         let clearance = rules.clearance
+        func clr(_ a: UUID?, _ b: UUID?) -> Double { ExtendedDRC.clearance(design, a, b) }
 
         // 1. 线宽
         for t in tracks where t.width < rules.minTrackWidth - 1e-9 {
@@ -117,11 +124,12 @@ public enum DRCEngine {
                     if sameNet(a.netID, b.netID) { continue }
                     let res = Geometry.segmentSegmentDistance(a.start, a.end, b.start, b.end)
                     let gap = res.distance - (a.width + b.width) / 2
-                    if gap < clearance - 1e-9 {
+                    let need = clr(a.netID, b.netID)
+                    if gap < need - 1e-9 {
                         violations.append(DRCViolation(
                             kind: .clearance,
                             location: (res.pointA + res.pointB) / 2,
-                            message: "\(a.layer.shortName) 走线与走线间距 \(fmt(max(gap, 0))) mm，要求 ≥ \(fmt(clearance)) mm"
+                            message: "\(a.layer.shortName) 走线与走线间距 \(fmt(max(gap, 0))) mm，要求 ≥ \(fmt(need)) mm"
                         ))
                     }
                 }
@@ -132,13 +140,15 @@ public enum DRCEngine {
         for t in tracks {
             for via in vias {
                 if sameNet(t.netID, via.netID) { continue }
+                if !via.spans(t.layer) { continue }
                 let res = Geometry.pointSegmentDistance(via.position, t.start, t.end)
                 let gap = res.distance - via.diameter / 2 - t.width / 2
-                if gap < clearance - 1e-9 {
+                let need = clr(t.netID, via.netID)
+                if gap < need - 1e-9 {
                     violations.append(DRCViolation(
                         kind: .clearance,
                         location: res.closest,
-                        message: "\(t.layer.shortName) 走线与过孔间距 \(fmt(max(gap, 0))) mm，要求 ≥ \(fmt(clearance)) mm"
+                        message: "\(t.layer.shortName) 走线与过孔间距 \(fmt(max(gap, 0))) mm，要求 ≥ \(fmt(need)) mm"
                     ))
                 }
             }
@@ -151,11 +161,12 @@ public enum DRCEngine {
                     if sameNet(t.netID, p.netID) { continue }
                     let res = padSegmentDistance(p, t.start, t.end)
                     let gap = res.distance - t.width / 2
-                    if gap < clearance - 1e-9 {
+                    let need = clr(t.netID, p.netID)
+                    if gap < need - 1e-9 {
                         violations.append(DRCViolation(
                             kind: .clearance,
                             location: (res.pointOnSegment + res.pointOnPad) / 2,
-                            message: "\(c.reference).\(p.number) 焊盘与 \(t.layer.shortName) 走线间距 \(fmt(max(gap, 0))) mm，要求 ≥ \(fmt(clearance)) mm"
+                            message: "\(c.reference).\(p.number) 焊盘与 \(t.layer.shortName) 走线间距 \(fmt(max(gap, 0))) mm，要求 ≥ \(fmt(need)) mm"
                         ))
                     }
                 }
@@ -170,11 +181,12 @@ public enum DRCEngine {
                     let b = vias[j]
                     if sameNet(a.netID, b.netID) { continue }
                     let gap = a.position.distance(to: b.position) - (a.diameter + b.diameter) / 2
-                    if gap < clearance - 1e-9 {
+                    let need = clr(a.netID, b.netID)
+                    if gap < need - 1e-9 {
                         violations.append(DRCViolation(
                             kind: .clearance,
                             location: (a.position + b.position) / 2,
-                            message: "过孔与过孔间距 \(fmt(max(gap, 0))) mm，要求 ≥ \(fmt(clearance)) mm"
+                            message: "过孔与过孔间距 \(fmt(max(gap, 0))) mm，要求 ≥ \(fmt(need)) mm"
                         ))
                     }
                 }
@@ -187,11 +199,12 @@ public enum DRCEngine {
                 for p in c.pads {
                     if sameNet(via.netID, p.netID) { continue }
                     let gap = padPointDistance(p, via.position) - via.diameter / 2
-                    if gap < clearance - 1e-9 {
+                    let need = clr(via.netID, p.netID)
+                    if gap < need - 1e-9 {
                         violations.append(DRCViolation(
                             kind: .clearance,
                             location: (p.position + via.position) / 2,
-                            message: "\(c.reference).\(p.number) 焊盘与过孔间距 \(fmt(max(gap, 0))) mm，要求 ≥ \(fmt(clearance)) mm"
+                            message: "\(c.reference).\(p.number) 焊盘与过孔间距 \(fmt(max(gap, 0))) mm，要求 ≥ \(fmt(need)) mm"
                         ))
                     }
                 }
@@ -210,11 +223,12 @@ public enum DRCEngine {
                     let b = flatPads[j]
                     if sameNet(a.pad.netID, b.pad.netID) { continue }
                     let gap = padPadDistance(a.pad, b.pad)
-                    if gap < clearance - 1e-9 {
+                    let need = clr(a.pad.netID, b.pad.netID)
+                    if gap < need - 1e-9 {
                         violations.append(DRCViolation(
                             kind: .clearance,
                             location: (a.pad.position + b.pad.position) / 2,
-                            message: "\(a.ref).\(a.pad.number) 与 \(b.ref).\(b.pad.number) 焊盘间距 \(fmt(max(gap, 0))) mm，要求 ≥ \(fmt(clearance)) mm"
+                            message: "\(a.ref).\(a.pad.number) 与 \(b.ref).\(b.pad.number) 焊盘间距 \(fmt(max(gap, 0))) mm，要求 ≥ \(fmt(need)) mm"
                         ))
                     }
                 }
@@ -242,6 +256,9 @@ public enum DRCEngine {
                 }
             }
         }
+
+        // 11. 0.5 扩展：盲埋孔层跨、差分对等长偏差、自定义 DRC 规则
+        violations.append(contentsOf: ExtendedDRC.check(design))
 
         return violations
     }

@@ -58,6 +58,18 @@ final class EditorViewModel: ObservableObject {
     @Published var hoverWorld: Vec2?
     @Published var cursorWorld: Vec2?
 
+    // MARK: 0.5 新增状态
+    /// 高亮同网络（选中焊盘/走线/过孔或右键菜单触发）
+    @Published var highlightNetID: UUID?
+    /// 板框顶点编辑模式（拖顶点改形 / 点边插顶点）
+    @Published var editingBoardOutline = false
+    @Published var showVersionHistory = false
+    @Published var showStackupEditor = false
+    @Published var showRulesEditor = false
+    @Published var showPanelize = false
+    @Published var showFootprintEditor = false
+    private var boardVertexBaseline: Design?
+
     /// 批注模式是否允许手指绘制（关闭时仅 Apple Pencil 可写，手指只负责平移/缩放）。
     @Published var allowFingerAnnotation: Bool {
         didSet { UserDefaults.standard.set(allowFingerAnnotation, forKey: EditorViewModel.fingerAnnotationKey) }
@@ -90,6 +102,7 @@ final class EditorViewModel: ObservableObject {
         self.design = design
         self.url = url
         self.routeWidth = design.rules.trackWidth
+        Self.loadUserFootprints()
         // 默认开启：手指也能使用完整功能（含批注）；关闭则仅 Apple Pencil 可书写。
         self.allowFingerAnnotation = (UserDefaults.standard.object(forKey: EditorViewModel.fingerAnnotationKey) as? Bool) ?? true
         self.viewport = Viewport(center: design.board.box.center, pointsPerMM: 12)
@@ -566,8 +579,10 @@ final class EditorViewModel: ObservableObject {
         guard !segs.isEmpty else { return }
         let path = draft.path
         let layer = draft.layer
-        let width = draft.width
         let netID = draft.netID
+        // 0.5：网络类自动线宽（未定义网络类时沿用当前线宽）
+        let classWidth = netID.flatMap { id in design.nets.first(where: { $0.id == id }) }.flatMap { design.rules.netClass(for: $0.name)?.trackWidth }
+        let width = classWidth ?? draft.width
         let length = draft.length
         let netName = design.netName(for: netID)
 
@@ -591,11 +606,32 @@ final class EditorViewModel: ObservableObject {
 
         pushUndo()
         var d = design
-        let added = d.addTrackPath(path, layer: layer, width: width, netID: netID)
+        var added = d.addTrackPath(path, layer: layer, width: width, netID: netID)
         var shoveText = ""
+        // 0.5：遇阻挡自动打孔换层（规则 autoViaEnabled，默认开）
+        if d.rules.autoViaEnabled, let first = path.first, let last = path.last, added.count == 1,
+           layer == .topCopper || layer == .bottomCopper {
+            let created = added
+            let newTracks = d.tracks.filter { created.contains($0.id) }
+            let conflict = DRCEngine.check(d).contains { v in
+                v.kind == .clearance && newTracks.contains { t in
+                    Geometry.pointSegmentDistance(v.location, t.start, t.end).distance < t.width + 0.4
+                }
+            }
+            if conflict {
+                let ids = Set(created)
+                d.tracks.removeAll { ids.contains($0.id) }
+                if AutoViaRouter.route(design: &d, from: first, to: last, width: width, netID: netID, startLayer: layer) {
+                    added = d.tracks.suffix(3).map(\.id)
+                    shoveText = " · 遇阻挡已自动打孔换层"
+                } else {
+                    added = d.addTrackPath(path, layer: layer, width: width, netID: netID)
+                }
+            }
+        }
         if d.rules.pushShoveEnabled && !added.isEmpty {
             let moved = PushShoveEngine.shove(design: &d, movedTrackIDs: added)
-            if moved > 0 { shoveText = " · 推挤了 \(moved) 段挡路线" }
+            if moved > 0 { shoveText += " · 推挤了 \(moved) 段挡路线" }
         }
         design = d
         markDirty()
@@ -784,7 +820,18 @@ final class EditorViewModel: ObservableObject {
         measureDraft = nil
         guard draft.distance > 1e-6 else { return }
         measurement = draft
-        showToast(String(format: "距离 %.2f mm（%.0f mil） Δx %.2f  Δy %.2f", draft.distance, draft.mil, draft.dx, draft.dy))
+        // 0.5：测量同时沉淀为工程内的尺寸标注（随工程保存/导出）
+        let exists = design.dimensions.contains {
+            ($0.start.distance(to: draft.start) < 1e-3 && $0.end.distance(to: draft.end) < 1e-3) ||
+            ($0.start.distance(to: draft.end) < 1e-3 && $0.end.distance(to: draft.start) < 1e-3)
+        }
+        if !exists {
+            var d = design
+            d.dimensions.append(DimensionAnnotation(start: draft.start, end: draft.end, offset: 2.5))
+            design = d
+            markDirty()
+        }
+        showToast(String(format: "距离 %.2f mm（%.0f mil）· 已存为标注", draft.distance, draft.mil))
     }
 
     func cancelMeasure() {
@@ -1138,6 +1185,7 @@ final class EditorViewModel: ObservableObject {
             design.modifiedAt = now
             isDirty = false
             lastSavedAt = now
+            VersionStore.shared.snapshot(d, projectName: url.deletingPathExtension().lastPathComponent)
         } catch {
             showToast("保存失败：\(error.localizedDescription)", error: true)
         }
@@ -1155,4 +1203,312 @@ final class EditorViewModel: ObservableObject {
             if self.toast?.id == t.id { self.toast = nil }
         }
     }
+
+    // MARK: - 0.5：板框顶点编辑
+
+    /// 当前可编辑的板框顶点（自定义多边形用 outline；圆角矩形先按 4 个角点编辑，拖动即转为多边形）。
+    var boardEditPoints: [Vec2] {
+        if let o = design.board.outline, o.count >= 3 { return o }
+        let b = design.board
+        return [Vec2(0, 0), Vec2(b.width, 0), Vec2(b.width, b.height), Vec2(0, b.height)]
+    }
+
+    func toggleBoardOutlineEdit() {
+        editingBoardOutline.toggle()
+        showToast(editingBoardOutline ? "板框编辑：拖动顶点改形，点边线插入顶点" : "已退出板框编辑")
+    }
+
+    /// 命中顶点则返回下标；否则若点在边附近则在该边上插入顶点并返回新下标。两者都不满足返回 nil（交给普通选择）。
+    func beginBoardVertex(at world: Vec2, tolerance: Double) -> Int? {
+        let pts = boardEditPoints
+        guard !pts.isEmpty else { return nil }
+        var bestIdx: Int?
+        var bestDist = tolerance
+        for (i, p) in pts.enumerated() {
+            let d = p.distance(to: world)
+            if d < bestDist { bestDist = d; bestIdx = i }
+        }
+        if let bestIdx {
+            boardVertexBaseline = design
+            return bestIdx
+        }
+        // 点边插入顶点
+        var edgeIdx: Int?
+        var edgeT = 0.0
+        var edgeDist = tolerance
+        for i in 0..<pts.count {
+            let a = pts[i], b = pts[(i + 1) % pts.count]
+            let r = Geometry.pointSegmentDistance(world, a, b)
+            if r.distance < edgeDist {
+                edgeDist = r.distance
+                let len2 = (b - a).length * (b - a).length
+                edgeT = len2 > 1e-12 ? max(0, min(1, ((world - a).x * (b - a).x + (world - a).y * (b - a).y) / len2)) : 0.5
+                edgeIdx = i
+            }
+        }
+        guard let edge = edgeIdx else { return nil }
+        let a = pts[edge], b = pts[(edge + 1) % pts.count]
+        let np = Vec2(a.x + (b.x - a.x) * edgeT, a.y + (b.y - a.y) * edgeT)
+        pushUndo()
+        var d = design
+        if d.board.outline == nil || (d.board.outline?.count ?? 0) < 3 { d.board.outline = pts }
+        d.board.outline?.insert(np, at: edge + 1)
+        design = d
+        boardVertexBaseline = design
+        markDirty()
+        showToast("已插入板框顶点（拖动调整，可撤销）")
+        return edge + 1
+    }
+
+    func moveBoardVertex(_ index: Int, to world: Vec2) {
+        guard index >= 0, index < boardEditPoints.count else { return }
+        let grid = design.rules.grid
+        let target = grid > 0 ? world.snapped(grid: grid) : world
+        var d = design
+        if d.board.outline == nil || (d.board.outline?.count ?? 0) < 3 { d.board.outline = boardEditPoints }
+        guard d.board.outline != nil, index < (d.board.outline?.count ?? 0) else { return }
+        d.board.outline?[index] = target
+        design = d
+    }
+
+    func endBoardVertexDrag() {
+        guard let base = boardVertexBaseline else { return }
+        boardVertexBaseline = nil
+        if base != design {
+            pushUndoSnapshot(base)
+            markDirty()
+            showToast("板框已更新")
+        }
+    }
+
+    func cancelBoardVertexDrag() {
+        if let base = boardVertexBaseline {
+            design = base
+            boardVertexBaseline = nil
+        }
+    }
+
+    // MARK: - 0.5：高亮同网络 / 网络类线宽
+
+    func netID(for hit: DesignHit?) -> UUID? {
+        guard let hit else { return nil }
+        switch hit {
+        case .pad(let cid, let pid):
+            return design.component(withID: cid)?.pad(withID: pid)?.netID
+        case .track(let id):
+            return design.track(withID: id)?.netID
+        case .via(let id):
+            return design.via(withID: id)?.netID
+        case .component(let id):
+            return design.component(withID: id)?.pads.compactMap(\.netID).first
+        }
+    }
+
+    func toggleHighlight(netID id: UUID?) {
+        guard let id else {
+            if highlightNetID != nil { highlightNetID = nil }
+            return
+        }
+        highlightNetID = (highlightNetID == id) ? nil : id
+        if let h = highlightNetID { showToast("高亮网络：\(design.netName(for: h))") }
+    }
+
+    /// 当前选中对象所属网络高亮切换。
+    func toggleHighlightForSelection() {
+        let id = netID(for: selection)
+        if let id {
+            toggleHighlight(netID: id)
+        } else {
+            showToast("先选中焊盘 / 走线 / 过孔 / 器件", error: true)
+        }
+    }
+
+    /// 网络类自动线宽：命中网络类且设了线宽时返回该类线宽，否则返回当前线宽。
+    func widthForNet(_ netID: UUID?) -> Double {
+        guard let netID, let net = design.nets.first(where: { $0.id == netID }),
+              let w = design.rules.netClass(for: net.name)?.trackWidth else { return routeWidth }
+        return w
+    }
+
+    // MARK: - 0.5：丝印文字 / 标注 / 盲埋孔
+
+    @discardableResult
+    func addBoardText(_ text: String, at position: Vec2, size: Double = 1.5, layer: LayerID = .topSilk) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        return applyDesignChange("添加丝印文字") { d in
+            d.texts.append(BoardText(text: trimmed, position: position, size: size, layer: layer))
+        }
+    }
+
+    @discardableResult
+    func addDimension(from start: Vec2, to end: Vec2, offset: Double = 3.0) -> Bool {
+        applyDesignChange("添加尺寸标注") { d in
+            d.dimensions.append(DimensionAnnotation(start: start, end: end, offset: offset))
+        }
+    }
+
+    @discardableResult
+    func addBlindVia(at position: Vec2, spanStart: LayerID, spanEnd: LayerID, netID: UUID? = nil, diameter: Double? = nil, drill: Double? = nil) -> Bool {
+        applyDesignChange("添加盲埋孔") { d in
+            let v = Via(position: position, diameter: diameter ?? d.rules.viaDiameter, drill: drill ?? d.rules.viaDrill, netID: netID ?? d.netID(at: position, tolerance: 0.05), spanStart: spanStart, spanEnd: spanEnd)
+            d.vias.append(v)
+        }
+    }
+
+    // MARK: - 0.5：层叠 / 规则
+
+    func updateStackup(_ stackup: Stackup) {
+        applyDesignChange("修改层叠", toast: false) { d in
+            d.rules.stackup = stackup
+            d.rules.copperLayerCount = max(2, min(6, stackup.layers.count))
+        }
+        showToast("层叠已更新（总厚 \(String(format: "%.2f", design.rules.effectiveStackup.totalThickness)) mm）")
+    }
+
+    func setCustomDRCRules(_ rules: [DRCRule]) {
+        applyDesignChange("自定义 DRC 规则", toast: false) { d in d.rules.customRules = rules }
+        showToast("自定义 DRC 规则已更新（\(rules.filter(\.enabled).count) 条启用）")
+    }
+
+    func setERCRules(_ rules: ERCRuleSet) {
+        applyDesignChange("ERC 规则", toast: false) { d in d.rules.ercRules = rules }
+    }
+
+    func setAutoVia(_ enabled: Bool) {
+        applyDesignChange(enabled ? "开启自动打孔" : "关闭自动打孔", toast: false) { d in d.rules.autoViaEnabled = enabled }
+    }
+
+    func setDiffPairMaxSkew(_ value: Double) {
+        applyDesignChange("差分对等长容差", toast: false) { d in d.rules.diffPairMaxSkew = max(0, value) }
+    }
+
+    func setNetClass(_ nc: NetClass) {
+        applyDesignChange("网络类") { d in
+            if let i = d.rules.netClasses.firstIndex(where: { $0.id == nc.id }) {
+                d.rules.netClasses[i] = nc
+            } else {
+                d.rules.netClasses.append(nc)
+            }
+        }
+    }
+
+    func deleteNetClass(id: UUID) {
+        applyDesignChange("删除网络类", toast: false) { d in d.rules.netClasses.removeAll { $0.id == id } }
+    }
+
+    // MARK: - 0.5：拼板
+
+    func panelize(config: PanelConfig) {
+        let result = PanelEngine.panelize(design, config: config)
+        pushUndoSnapshot(design)
+        design = result.design
+        markDirty()
+        showToast("已拼板 \(config.columns)×\(config.rows) · V-Cut \(result.vCuts.count) 条 · 邮票孔 \(result.stampHoles.count) 个（可撤销）")
+    }
+
+    func restoreVersion(_ snap: VersionStore.Snapshot) {
+        guard let d = VersionStore.shared.load(snap) else {
+            showToast("版本文件读取失败", error: true)
+            return
+        }
+        pushUndoSnapshot(design)
+        design = d
+        markDirty()
+        showToast("已还原到 \(snap.projectName) 的版本快照")
+    }
+
+    // MARK: - 0.5：Gerber 导入 / 一键自动流程
+
+    func importGerber(text: String, layer: LayerID) throws {
+        let before = design
+        var d = design
+        try GerberImporter.importInto(design: &d, gerberText: text, layer: layer)
+        pushUndoSnapshot(before)
+        design = d
+        markDirty()
+        let tracks = d.tracks.filter { $0.layer == layer }.count - before.tracks.filter { $0.layer == layer }.count
+        showToast("Gerber 已导入 \(layer.shortName)：新增走线 \(max(0, tracks)) 段")
+    }
+
+    private var autoFlowTask: Task<Void, Never>?
+
+    /// 0.5：一键自动流程（网络类预设 → 差分对识别 → OpenRouting 自动布线 → 等长 → DRC/DFM 统计）。
+    func runAutoFlow() {
+        guard autoFlowTask == nil else { return }
+        isAutorouting = true
+        autorouteProgress = "自动流程启动…"
+        let source = design
+        autoFlowTask = Task { [weak self] in
+            let result: (Design, AutoFlowReport) = await Task.detached(priority: .userInitiated) {
+                var d = source
+                let rep = AutoFlowEngine.run(&d) { event in
+                    Task { @MainActor [weak self] in self?.autorouteProgress = event.message ?? "第 \(event.pass) 轮 · 未布通 \(event.unrouted)" }
+                }
+                return (d, rep)
+            }.value
+            guard let self, !Task.isCancelled else { return }
+            self.autoFlowTask = nil
+            self.isAutorouting = false
+            self.autorouteProgress = nil
+            if result.0 != self.design {
+                self.pushUndoSnapshot(self.design)
+                self.design = result.0
+                self.markDirty()
+            }
+            self.lastAutorouteReport = result.1.summary
+            self.showToast(result.1.summary)
+        }
+    }
+
+    /// 0.5：切换当前走线层（含内层）或操作其它 0.4 快捷动作时使用；供工具栏封装。
+    func setActiveLayer(_ layer: LayerID) {
+        activeLayer = layer
+        showToast("当前布线层：\(layer.displayName)")
+    }
+
+    // MARK: - 0.5：用户封装库持久化
+
+    static var userFootprintFile: URL {
+        let base = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        return base.appendingPathComponent("Footprints.json")
+    }
+
+    static func loadUserFootprints() {
+        guard let data = try? Data(contentsOf: userFootprintFile),
+              let list = FootprintJSON.decodeList(data) else { return }
+        for t in list { FootprintLibrary.registerUser(t) }
+    }
+
+    func saveUserFootprint(_ template: PartTemplate) {
+        FootprintLibrary.registerUser(template)
+        if let data = try? FootprintJSON.encodeList(FootprintLibrary.userTemplates) {
+            try? data.write(to: Self.userFootprintFile, options: .atomic)
+        }
+    }
+
+    func deleteUserFootprint(id: String) {
+        FootprintLibrary.removeUser(id: id)
+        if let data = try? FootprintJSON.encodeList(FootprintLibrary.userTemplates) {
+            try? data.write(to: Self.userFootprintFile, options: .atomic)
+        }
+    }
+
+    func importUserFootprints(json: String) throws {
+        guard let data = json.data(using: .utf8), let list = FootprintJSON.decodeList(data), !list.isEmpty else {
+            throw NSError(domain: "Footprint", code: 1, userInfo: [NSLocalizedDescriptionKey: "JSON 中没有有效的封装模板"])
+        }
+        for t in list {
+            FootprintLibrary.registerUser(t)
+            saveUserFootprint(t)
+        }
+        showToast("已导入 \(list.count) 个封装模板")
+    }
+
+    func exportUserFootprintsJSON() -> String {
+        guard let data = try? FootprintJSON.encodeList(FootprintLibrary.userTemplates),
+              let s = String(data: data, encoding: .utf8) else { return "[]" }
+        return s
+    }
+
 }

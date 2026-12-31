@@ -152,7 +152,7 @@ struct EditorScreen: View {
             DFMSheet(model: model)
         }
         .sheet(isPresented: $showExportSheet) {
-            ExportSheet(design: model.design, url: model.url)
+            ExportSheet(design: model.design, url: model.url, model: model)
         }
         .sheet(isPresented: $showAIChat) {
             AIChatView(model: model)

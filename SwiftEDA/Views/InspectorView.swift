@@ -10,6 +10,7 @@ struct InspectorView: View {
     let onOpenPartPicker: () -> Void
     let onOpenDRC: () -> Void
     @State private var freeAngle: Double = 30
+    @State private var quickText = ""
 
     var body: some View {
         ScrollView(showsIndicators: false) {
@@ -53,6 +54,11 @@ struct InspectorView: View {
             }
         }
         .scrollBounceBehavior(.basedOnSize)
+        .sheet(isPresented: $model.showVersionHistory) { VersionHistorySheet(model: model) }
+        .sheet(isPresented: $model.showStackupEditor) { StackupEditorSheet(model: model) }
+        .sheet(isPresented: $model.showRulesEditor) { RulesEditorSheet(model: model) }
+        .sheet(isPresented: $model.showPanelize) { PanelizeSheet(model: model) }
+        .sheet(isPresented: $model.showFootprintEditor) { FootprintEditorSheet(model: model) }
     }
 
     // MARK: - Multi-select card
@@ -320,6 +326,43 @@ struct InspectorView: View {
                 actionChip("DFM 可制造性检查", "checklist") { model.runDFM() }
                 actionChip("蛇形等长", "waveform.path") { model.tuneLengths() }
             }
+
+            smallLabel("0.5 新增：丝印文字 / 板框 / 高亮 / 拼板 / 规则")
+            HStack(spacing: 6) {
+                TextField("丝印文字，如 REV 1.0", text: $quickText)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Color.edTextPrimary)
+                    .padding(.horizontal, 8)
+                    .frame(height: 32)
+                    .background(RoundedRectangle(cornerRadius: 9).fill(Color.black.opacity(0.35)))
+                Button {
+                    let text = quickText.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !text.isEmpty else { return }
+                    let center = model.cursorWorld ?? model.design.board.box.center
+                    model.addBoardText(text, at: center, size: 1.5, layer: model.activeLayer == .bottomCopper ? .bottomSilk : .topSilk)
+                    quickText = ""
+                } label: {
+                    Image(systemName: "text.badge.plus").font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Color.edAccentDark)
+                        .frame(width: 44, height: 32)
+                        .background(RoundedRectangle(cornerRadius: 9).fill(Color.edAccent))
+                }
+                .buttonStyle(.plain)
+            }
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
+                actionChip(model.editingBoardOutline ? "退出板框编辑" : "编辑板框顶点", "square.on.square.dashed") { model.toggleBoardOutlineEdit() }
+                actionChip(model.highlightNetID == nil ? "高亮同网络" : "取消高亮", "lightbulb") { model.toggleHighlightForSelection() }
+                actionChip("版本历史（\(VersionStore.shared.snapshots.count)）", "clock.arrow.circlepath") { model.showVersionHistory = true }
+                actionChip("层叠编辑器", "square.3.layers.3d") { model.showStackupEditor = true }
+                actionChip("自定义 DRC / ERC", "slider.horizontal.3") { model.showRulesEditor = true }
+                actionChip("拼板 Panelize", "square.grid.2x2") { model.showPanelize = true }
+                actionChip("用户封装库", "shippingbox") { model.showFootprintEditor = true }
+                actionChip(model.isAutorouting ? "自动流程中…" : "一键自动流程", "wand.and.stars") { model.runAutoFlow() }
+            }
+            infoRow("自动打孔 / 丝印文字 / 标注", "\(model.design.rules.autoViaEnabled ? "开" : "关") · \(model.design.texts.count) 条 · \(model.design.dimensions.count) 个")
+            infoRow("自定义 DRC 规则", "\(model.design.rules.customRules.filter(\.enabled).count) 条启用")
+            hint("尺寸标注：用「测量」工具量距后自动写入工程；板框编辑：拖顶点改形、点边线插顶点（鼠标/手指/Pencil 均可）。")
 
             Divider().overlay(Color.white.opacity(0.08))
             statusRow(icon: "square.dashed.inset.filled", tint: Color.edAccent, title: "铺铜", value: "\(model.design.pours.count) 块")

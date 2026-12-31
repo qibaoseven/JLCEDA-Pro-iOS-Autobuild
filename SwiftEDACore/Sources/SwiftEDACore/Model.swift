@@ -289,17 +289,49 @@ public struct Via: Identifiable, Codable, Equatable, Sendable {
     public var diameter: Double
     public var drill: Double
     public var netID: UUID?
+    /// 盲埋孔起止层（0.5）：nil 表示贯通孔（顶层 ↔ 底层）。仅当 `spanStart` / `spanEnd` 同时非 nil 且不相邻于整板时才为盲孔/埋孔。
+    public var spanStart: LayerID?
+    public var spanEnd: LayerID?
 
-    public init(id: UUID = UUID(), position: Vec2, diameter: Double = 0.6, drill: Double = 0.3, netID: UUID? = nil) {
+    public init(id: UUID = UUID(), position: Vec2, diameter: Double = 0.6, drill: Double = 0.3, netID: UUID? = nil,
+                spanStart: LayerID? = nil, spanEnd: LayerID? = nil) {
         self.id = id
         self.position = position
         self.diameter = diameter
         self.drill = drill
         self.netID = netID
+        self.spanStart = spanStart
+        self.spanEnd = spanEnd
     }
 
     public var annularRing: Double { max(0, (diameter - drill) / 2) }
     public var boundingBox: Box { Box(center: position, size: Size2(diameter, diameter)) }
+
+    /// 是否有自定义层跨（盲孔 / 埋孔）。
+    public var hasCustomSpan: Bool { spanStart != nil && spanEnd != nil }
+
+    /// 起止层的铜层序号（顶层=0，内层 1…，底层最大）。
+    public var spanCopperRange: (start: LayerID, end: LayerID) {
+        guard let s = spanStart, let e = spanEnd else { return (.topCopper, .bottomCopper) }
+        return (s, e)
+    }
+
+    /// 该过孔是否跨接 `layer` 这一铜层（用于 DRC / 渲染 / 连接性）。
+    public func spans(_ layer: LayerID) -> Bool {
+        guard let s = spanStart, let e = spanEnd else { return true }
+        let order = LayerID.copperLayers
+        guard let a = order.firstIndex(of: s), let b = order.firstIndex(of: e), let l = order.firstIndex(of: layer) else { return true }
+        return l >= min(a, b) && l <= max(a, b)
+    }
+
+    /// 类型描述：通孔 / 盲孔（顶层→In1） / 埋孔（In1→In2）。
+    public var spanLabel: String {
+        guard let s = spanStart, let e = spanEnd else { return "贯通孔" }
+        let top = s == .topCopper || e == .topCopper
+        let bottom = s == .bottomCopper || e == .bottomCopper
+        let kind = (top || bottom) ? "盲孔" : "埋孔"
+        return "\(kind)（\(s.shortName) ↔ \(e.shortName)）"
+    }
 }
 
 // MARK: - Net
@@ -435,6 +467,14 @@ public struct DesignRules: Codable, Equatable, Sendable {
     public var stackup: Stackup?
     /// 网络类（0.4）：按名称通配符匹配网络，覆盖线宽/间距规则。
     public var netClasses: [NetClass]
+    /// 差分对最大允许长度偏差（mm，0.5）；DRC 检查，skew 超过即报错。设为 0 关闭该检查。
+    public var diffPairMaxSkew: Double
+    /// 自定义 DRC 规则（0.5）。
+    public var customRules: [DRCRule]
+    /// ERC 规则开关（0.5）。
+    public var ercRules: ERCRuleSet
+    /// 交互式走线遇阻挡时自动打孔换层（0.5）。
+    public var autoViaEnabled: Bool
 
     public init(
         trackWidth: Double = 0.3,
@@ -449,7 +489,11 @@ public struct DesignRules: Codable, Equatable, Sendable {
         teardropsEnabled: Bool = false,
         pushShoveEnabled: Bool = true,
         stackup: Stackup? = nil,
-        netClasses: [NetClass] = []
+        netClasses: [NetClass] = [],
+        diffPairMaxSkew: Double = 0.5,
+        customRules: [DRCRule] = [],
+        ercRules: ERCRuleSet = ERCRuleSet(),
+        autoViaEnabled: Bool = true
     ) {
         self.trackWidth = trackWidth
         self.clearance = clearance
@@ -464,12 +508,17 @@ public struct DesignRules: Codable, Equatable, Sendable {
         self.pushShoveEnabled = pushShoveEnabled
         self.stackup = stackup
         self.netClasses = netClasses
+        self.diffPairMaxSkew = diffPairMaxSkew
+        self.customRules = customRules
+        self.ercRules = ercRules
+        self.autoViaEnabled = autoViaEnabled
     }
 
     enum CodingKeys: String, CodingKey {
         case trackWidth, clearance, edgeClearance, viaDiameter, viaDrill, grid, minTrackWidth, minDrill
         case copperLayerCount, teardropsEnabled, pushShoveEnabled
         case stackup, netClasses
+        case diffPairMaxSkew, customRules, ercRules, autoViaEnabled
     }
 
     public init(from decoder: Decoder) throws {
@@ -488,6 +537,10 @@ public struct DesignRules: Codable, Equatable, Sendable {
         pushShoveEnabled = try c.decodeIfPresent(Bool.self, forKey: .pushShoveEnabled) ?? true
         stackup = try c.decodeIfPresent(Stackup.self, forKey: .stackup)
         netClasses = try c.decodeIfPresent([NetClass].self, forKey: .netClasses) ?? []
+        diffPairMaxSkew = try c.decodeIfPresent(Double.self, forKey: .diffPairMaxSkew) ?? 0.5
+        customRules = try c.decodeIfPresent([DRCRule].self, forKey: .customRules) ?? []
+        ercRules = try c.decodeIfPresent(ERCRuleSet.self, forKey: .ercRules) ?? ERCRuleSet()
+        autoViaEnabled = try c.decodeIfPresent(Bool.self, forKey: .autoViaEnabled) ?? true
     }
 
     /// 按网络名匹配网络类（先精确/最长模式优先，后者覆盖）。
@@ -530,7 +583,7 @@ public struct DesignRules: Codable, Equatable, Sendable {
 
 /// 一份 PCB 工程文档（值类型，可直接用于撤销/重做的快照）。
 public struct Design: Codable, Equatable, Sendable {
-    public static let currentFormatVersion = 2
+    public static let currentFormatVersion = 3
 
     public var formatVersion: Int
     public var name: String
@@ -552,6 +605,12 @@ public struct Design: Codable, Equatable, Sendable {
     public var diffPairs: [DifferentialPair]
     /// 原理图（0.3，可选）。
     public var schematic: Schematic?
+    /// 丝印/机械文字（0.5）。
+    public var texts: [BoardText]
+    /// 尺寸标注（0.5，随工程持久化）。
+    public var dimensions: [DimensionAnnotation]
+    /// 层次化原理图（0.5，多图纸，可选）。
+    public var hierarchy: Hierarchy?
 
     public init(
         name: String = "未命名工程",
@@ -566,6 +625,9 @@ public struct Design: Codable, Equatable, Sendable {
         keepouts: [KeepoutZone] = [],
         diffPairs: [DifferentialPair] = [],
         schematic: Schematic? = nil,
+        texts: [BoardText] = [],
+        dimensions: [DimensionAnnotation] = [],
+        hierarchy: Hierarchy? = nil,
         formatVersion: Int = Design.currentFormatVersion,
         createdAt: Date = Date(),
         modifiedAt: Date = Date()
@@ -585,11 +647,14 @@ public struct Design: Codable, Equatable, Sendable {
         self.keepouts = keepouts
         self.diffPairs = diffPairs
         self.schematic = schematic
+        self.texts = texts
+        self.dimensions = dimensions
+        self.hierarchy = hierarchy
     }
 
     enum CodingKeys: String, CodingKey {
         case formatVersion, name, createdAt, modifiedAt, board, rules, nets, components, tracks, vias, annotationData
-        case pours, keepouts, diffPairs, schematic
+        case pours, keepouts, diffPairs, schematic, texts, dimensions, hierarchy
     }
 
     public init(from decoder: Decoder) throws {
@@ -609,6 +674,9 @@ public struct Design: Codable, Equatable, Sendable {
         keepouts = try c.decodeIfPresent([KeepoutZone].self, forKey: .keepouts) ?? []
         diffPairs = try c.decodeIfPresent([DifferentialPair].self, forKey: .diffPairs) ?? []
         schematic = try c.decodeIfPresent(Schematic.self, forKey: .schematic)
+        texts = try c.decodeIfPresent([BoardText].self, forKey: .texts) ?? []
+        dimensions = try c.decodeIfPresent([DimensionAnnotation].self, forKey: .dimensions) ?? []
+        hierarchy = try c.decodeIfPresent(Hierarchy.self, forKey: .hierarchy)
     }
 }
 

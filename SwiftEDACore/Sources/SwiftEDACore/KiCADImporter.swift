@@ -213,11 +213,47 @@ public enum KiCADImporter {
             design.vias.append(via)
         }
 
+        // ---- 铺铜区域（zone，0.5）----
+        for node in children where node.head == "zone" {
+            let netNum = node.firstChild("net")?.listValue?.dropFirst().first?.atomValue.flatMap { Int($0) } ?? 0
+            let netName = node.firstChild("net_name")?.listValue?.dropFirst().first?.stringValue ?? ""
+            let layerName = node.firstChild("layer")?.listValue?.dropFirst().first?.stringValue ?? "F.Cu"
+            let layer = mapLayer(layerName) ?? .topCopper
+            guard let polyNode = node.firstChild("polygon"), let ptsNode = polyNode.firstChild("pts") else { continue }
+            var ring: [Vec2] = []
+            for pt in ptsNode.children("xy") {
+                if let l = pt.listValue, l.count >= 3, let x = l[1].number, let y = l[2].number {
+                    ring.append(Vec2(x, y) - offset)
+                }
+            }
+            guard ring.count >= 3 else { continue }
+            var zoneNetID = netMap[netNum]
+            if zoneNetID == nil, !netName.isEmpty {
+                let n = Net(name: netName)
+                design.nets.append(n)
+                zoneNetID = n.id
+            }
+            design.pours.append(CopperPour(netID: zoneNetID, layer: layer, outline: ring, clearance: design.rules.clearance, hatchSpacing: 0, hatchWidth: 0, thermalRelief: true))
+        }
+
+        // ---- 丝印 / 机械文字（gr_text，0.5）----
+        for node in children where node.head == "gr_text" {
+            let l = node.listValue ?? []
+            guard l.count >= 2, let textVal = l[1].stringValue, !textVal.isEmpty else { continue }
+            let at = node.firstChild("at")?.listValue ?? []
+            guard at.count >= 3, let x = at[1].number, let y = at[2].number else { continue }
+            let layerName = node.firstChild("layer")?.listValue?.dropFirst().first?.stringValue ?? "F.SilkS"
+            let silkLayer: LayerID = (mapLayer(layerName) == .bottomSilk) ? .bottomSilk : .topSilk
+            let size = node.firstChild("effects")?.firstChild("font")?.firstChild("size")?.listValue?.dropFirst().first?.number ?? 1.5
+            let rot = at.count >= 4 ? (at[3].number ?? 0) : 0
+            design.texts.append(BoardText(text: textVal, position: Vec2(x, y) - offset, size: size, rotation: -rot, layer: silkLayer))
+        }
+
         // ---- 层数 ----
         let copperCount = children.contains(where: { $0.head == "layers" && ($0.listValue?.count ?? 0) > 0 }) ? estimateCopperLayers(children) : 2
         design.rules.copperLayerCount = copperCount
 
-        if design.components.isEmpty && design.tracks.isEmpty && design.vias.isEmpty {
+        if design.components.isEmpty && design.tracks.isEmpty && design.vias.isEmpty && design.pours.isEmpty && design.texts.isEmpty {
             throw ImportError.noContent
         }
         return design

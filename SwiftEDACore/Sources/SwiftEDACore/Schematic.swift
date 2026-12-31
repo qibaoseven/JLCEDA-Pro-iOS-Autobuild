@@ -481,17 +481,17 @@ public enum SchematicEngine {
     }
 
     /// 电气规则检查（ERC）。
-    public static func runERC(_ schematic: Schematic) -> [ERCIssue] {
+    public static func runERC(_ schematic: Schematic, rules: ERCRuleSet = ERCRuleSet()) -> [ERCIssue] {
         var issues: [ERCIssue] = []
         // 位号重复
         var seen: [String: Int] = [:]
         for s in schematic.symbols { seen[s.reference, default: 0] += 1 }
-        for (ref, count) in seen.sorted(by: { $0.key < $1.key }) where count > 1 {
+        for (ref, count) in (rules.checkDuplicateReferences ? seen.sorted(by: { $0.key < $1.key }) : []) where count > 1 {
             let loc = schematic.symbols.first(where: { $0.reference == ref })?.position ?? .zero
             issues.append(ERCIssue(kind: .duplicateReference, severity: .error, message: "位号 \(ref) 重复出现 \(count) 次", location: loc))
         }
         // 缺少参数值
-        for s in schematic.symbols where s.value.trimmingCharacters(in: .whitespaces).isEmpty {
+        for s in schematic.symbols where rules.checkMissingValues && s.value.trimmingCharacters(in: .whitespaces).isEmpty {
             issues.append(ERCIssue(kind: .missingValue, severity: .warning, message: "\(s.reference) 缺少参数值", location: s.position))
         }
 
@@ -502,7 +502,7 @@ public enum SchematicEngine {
                 for p in net.pins { connectedPins.insert("\(p.symbolID.uuidString):\(p.pinNumber)") }
             } else if let p = net.pins.first {
                 // 单引脚但带有显式网络标签（例如接到了板外接口 / 测试点）：给出警告而不是错误
-                if let label = net.label {
+                if let label = net.label, rules.checkSinglePinNets {
                     let pos = schematic.symbol(withID: p.symbolID)?.pinPosition(p.pinNumber) ?? .zero
                     issues.append(ERCIssue(kind: .singlePinNet, severity: .warning, message: "\(label) 网络只有 1 个引脚（\(p.reference).\(p.pinNumber)）", location: pos))
                 }
@@ -512,14 +512,14 @@ public enum SchematicEngine {
         for s in schematic.symbols {
             for p in s.pins {
                 let k = "\(s.id.uuidString):\(p.number)"
-                if !connectedPins.contains(k) {
+                if !connectedPins.contains(k) && rules.checkUnconnectedPins {
                     issues.append(ERCIssue(kind: .unconnectedPin, severity: .error, message: "\(s.reference).\(p.number) 引脚未连接", location: s.position + p.offset))
                 }
             }
         }
         // 悬空导线（不接触任何引脚）
         let allPins = schematic.symbols.flatMap { $0.pinPositions }
-        for w in schematic.wires {
+        for w in (rules.checkFloatingWires ? schematic.wires : []) {
             let touchesPin = allPins.contains { Geometry.pointSegmentDistance($0.position, w.start, w.end).distance <= touchTolerance }
             if !touchesPin {
                 let touchesOther = schematic.wires.contains { other in

@@ -233,7 +233,7 @@ struct SettingsView: View {
     private var aboutSection: some View {
         section(title: "关于", icon: "info.circle") {
             row("名称", "SwiftEDA（JLCEDA Pro iOS 原生重构）")
-            row("版本", Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.4.0")
+            row("版本", Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.5.0")
             row("核心库", "SwiftEDACore · 纯 Swift Package")
             row("渲染 / 批注", "CoreGraphics + PencilKit")
             row("AI 接口", "OpenAI Chat Completions / Anthropic Messages")

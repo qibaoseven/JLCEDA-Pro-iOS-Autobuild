@@ -1,11 +1,14 @@
 import SwiftUI
+import UniformTypeIdentifiers
 import SwiftEDACore
 
 /// 导出与分享：Gerber + Excellon 制造文件、PNG 快照、.swifteda 工程文件。
 struct ExportSheet: View {
     let design: Design
     let url: URL?
+    var model: EditorViewModel? = nil
     @Environment(\.dismiss) private var dismiss
+    @State private var showGerberImporter = false
 
     @State private var exported: ExportBundle?
     @State private var showGerberPreview = false
@@ -104,6 +107,68 @@ struct ExportSheet: View {
                     }
 
                     exportRow(
+                        icon: "cube.transparent.fill",
+                        tint: Color(hex: 0x818CF8),
+                        title: "STEP 3D 模型（.step）",
+                        subtitle: "ISO-10303-21 AP214 风格：板框拉伸体 + 器件实体盒，可导入 Fusion / SolidWorks / FreeCAD",
+                        buttonTitle: "生成"
+                    ) {
+                        exportSTEP()
+                    }
+
+                    exportRow(
+                        icon: "doc.richtext.fill",
+                        tint: Color(hex: 0xF97316),
+                        title: "IPC-2581 数字制造包（.xml）",
+                        subtitle: "单一 XML：逻辑网络 / 器件 / BOM / 轮廓与走线，支持 IPC-2581 的 CAM 工具可直接读取",
+                        buttonTitle: "生成"
+                    ) {
+                        exportIPC2581()
+                    }
+
+                    exportRow(
+                        icon: "folder.fill.badge.plus",
+                        tint: Color(hex: 0xEAB308),
+                        title: "ODB++ 制造包",
+                        subtitle: "标准目录结构：misc/info、matrix/matrix、steps/pcb/*、layers/<层>/features、drill、netlist",
+                        buttonTitle: "生成"
+                    ) {
+                        exportODBPP()
+                    }
+
+                    exportRow(
+                        icon: "list.bullet.rectangle.portrait.fill",
+                        tint: Color(hex: 0x14B8A6),
+                        title: "钻孔表（Markdown + CSV）",
+                        subtitle: "按孔径统计数量、镀铜属性与坐标范围，含汇总表，可直接贴进工艺文档",
+                        buttonTitle: "生成"
+                    ) {
+                        exportDrillTable()
+                    }
+
+                    exportRow(
+                        icon: "rectangle.and.pencil.and.ellipsis",
+                        tint: Color(hex: 0xF43F5E),
+                        title: "装配图（SVG）",
+                        subtitle: "顶/底层器件位号 + 轮廓 + 焊盘，矢量图可打印或贴工艺文件",
+                        buttonTitle: "生成"
+                    ) {
+                        exportAssemblySVG()
+                    }
+
+                    if model != nil {
+                        exportRow(
+                            icon: "square.and.arrow.down.fill",
+                            tint: Color(hex: 0x06B6D4),
+                            title: "导入 Gerber 到当前版图",
+                            subtitle: "读取 .gbr / .ger 文本（RS-274X），把走线/焊盘/区域并入当前工程的活动铜层（可撤销）",
+                            buttonTitle: "选择文件"
+                        ) {
+                            showGerberImporter = true
+                        }
+                    }
+
+                    exportRow(
                         icon: "doc.text.fill",
                         tint: Color(hex: 0xA78BFA),
                         title: "工程文件（.swifteda）",
@@ -141,6 +206,105 @@ struct ExportSheet: View {
         .sheet(isPresented: $show3DPreview) {
             Board3DSheet(design: design)
         }
+        .fileImporter(isPresented: $showGerberImporter, allowedContentTypes: [.item]) { result in
+            handleGerberImport(result)
+        }
+    }
+
+    // MARK: 0.5 新增导出 / 导入
+
+    private func handleGerberImport(_ result: Result<[URL], Error>) {
+        guard let model else { return }
+        do {
+            guard let url = try result.get().first else { return }
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            let data = try Data(contentsOf: url)
+            guard let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) else {
+                exported = ExportBundle(title: "导入失败", detail: "无法读取文件文本", files: [])
+                return
+            }
+            let layer: LayerID = model.activeLayer.isCopper ? model.activeLayer : .topCopper
+            try model.importGerber(text: text, layer: layer)
+        } catch {
+            exported = ExportBundle(title: "Gerber 导入失败", detail: error.localizedDescription, files: [])
+        }
+    }
+
+    private func writeTextFiles(title: String, detail: String, items: [(name: String, content: String)]) {
+        let dir = exportDirectory()
+        var files: [ExportFile] = []
+        do {
+            for item in items {
+                let target = dir.appendingPathComponent(item.name)
+                try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try item.content.write(to: target, atomically: true, encoding: .utf8)
+                files.append(ExportFile(url: target, name: item.name))
+            }
+            exported = ExportBundle(title: title, detail: detail, files: files)
+        } catch {
+            exported = ExportBundle(title: "导出失败", detail: error.localizedDescription, files: [])
+        }
+    }
+
+    private func exportSTEP() {
+        let step = STEPExporter.export(design)
+        writeTextFiles(title: "STEP 模型已生成", detail: "\(step.count) 字节，ISO-10303-21 实体模型（板 + 器件盒体）。", items: [("\(baseName).step", step)])
+    }
+
+    private func exportIPC2581() {
+        let xml = IPC2581Exporter.export(design)
+        writeTextFiles(title: "IPC-2581 已生成", detail: "\(xml.count) 字节 XML。", items: [("\(baseName)-ipc2581.xml", xml)])
+    }
+
+    private func exportODBPP() {
+        let files = ODBPlusPlusExporter.files(design)
+        writeTextFiles(title: "ODB++ 已生成", detail: "共 \(files.count) 个文件，保持目录结构分享后解压即可用。", items: files.map { ($0.path, $0.content) })
+    }
+
+    private func exportDrillTable() {
+        let tools = DrillTableExporter.build(design)
+        let md = DrillTableExporter.render(tools, format: .markdown) + "\n\n" + DrillTableExporter.summaryMarkdown(tools)
+        let csv = DrillTableExporter.render(tools, format: .csv)
+        writeTextFiles(title: "钻孔表已生成", detail: "\(tools.count) 种刀具，Markdown + CSV 两份。", items: [("\(baseName)-drill-table.md", md), ("\(baseName)-drill-table.csv", csv)])
+    }
+
+    private func exportAssemblySVG() {
+        let svg = Self.assemblySVG(design: design)
+        writeTextFiles(title: "装配图 SVG 已生成", detail: "顶/底层器件位号与轮廓矢量图，可直接打印。", items: [("\(baseName)-assembly.svg", svg)])
+    }
+
+    /// 生成简化装配图：板框 + 器件外框 + 焊盘 + 位号（顶层与底层分两栏绘制）。
+    static func assemblySVG(design: Design) -> String {
+        let b = design.board
+        let pad: Double = 12
+        let panelW = b.width + pad * 2
+        let panelH = b.height + pad * 2 + 18
+        let totalW = panelW * 2
+        var s = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"\(totalW)mm\" height=\"\(panelH)mm\" viewBox=\"0 0 \(totalW) \(panelH)\">"
+        s += "<rect width=\"100%\" height=\"100%\" fill=\"#ffffff\"/>"
+        func panel(_ title: String, bottom: Bool, offsetX: Double) {
+            s += "<g transform=\"translate(\(offsetX + pad),\(pad + 16))\">"
+            s += "<rect x=\"0\" y=\"0\" width=\"\(b.width)\" height=\"\(b.height)\" fill=\"none\" stroke=\"#111\" stroke-width=\"0.35\"/>"
+            for c in design.components {
+                let onBottom = c.pads.contains { $0.isBottomSide }
+                guard onBottom == bottom else { continue }
+                let x = c.position.x - c.body.width / 2
+                let y = c.position.y - c.body.height / 2
+                s += String(format: "<rect x=\"%.2f\" y=\"%.2f\" width=\"%.2f\" height=\"%.2f\" fill=\"none\" stroke=\"#222\" stroke-width=\"0.2\"/>", x, y, c.body.width, c.body.height)
+                for p in c.pads where p.isBottomSide == bottom {
+                    s += String(format: "<rect x=\"%.2f\" y=\"%.2f\" width=\"%.2f\" height=\"%.2f\" fill=\"#d9b24c\" stroke=\"#7a5c00\" stroke-width=\"0.08\"/>", p.position.x - p.size.width / 2, p.position.y - p.size.height / 2, p.size.width, p.size.height)
+                }
+                let label = c.reference + (c.value.isEmpty ? "" : " (\(c.value))")
+                s += String(format: "<text x=\"%.2f\" y=\"%.2f\" font-family=\"Helvetica,Arial\" font-size=\"1.2\" fill=\"#111\">%@</text>", c.position.x, y - 0.5, label)
+            }
+            s += "</g>"
+            s += "<text x=\"\(offsetX + pad)\" y=\"\(pad + 8)\" font-family=\"Helvetica,Arial\" font-size=\"2.4\" font-weight=\"bold\" fill=\"#111\">\(title)</text>"
+        }
+        panel("Top Assembly（顶层）", bottom: false, offsetX: 0)
+        panel("Bottom Assembly（底层）", bottom: true, offsetX: panelW)
+        s += "</svg>"
+        return s
     }
 
     // MARK: Rows

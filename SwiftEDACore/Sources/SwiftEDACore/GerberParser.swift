@@ -68,7 +68,9 @@ public enum GerberParser {
                 guard let firstLetterIdx = rest.firstIndex(where: { $0.isLetter }) else { return }
                 let code = Int(rest[..<firstLetterIdx]) ?? 10
                 let shapeLetter = rest[firstLetterIdx]
-                let params = rest[rest.index(after: firstLetterIdx)...].split(separator: "X").compactMap { Double($0) }
+                var paramStr = String(rest[rest.index(after: firstLetterIdx)...])
+                if paramStr.hasPrefix(",") { paramStr.removeFirst() }
+                let params = paramStr.split(separator: "X").compactMap { Double($0) }
                 switch shapeLetter {
                 case "C": apertures[code] = .circle((params.first ?? 0.1) * unitScale)
                 case "R": apertures[code] = .rectangle((params.first ?? 0.1) * unitScale, ((params.count > 1 ? params[1] : params.first) ?? 0.1) * unitScale)
